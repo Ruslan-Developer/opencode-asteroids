@@ -450,11 +450,24 @@ function drawHUD() {
   for (let i = 0; i < lives; i++)
     drawLifeIcon(W - 16 - i * 22, 18);
 
-  // Indicador del power-up de velocidad
+  // Indicador del power-up de velocidad: texto + línea de color que se vacía
   if (ship.speedTimer > 0) {
+    const ratio    = ship.speedTimer / BOOST_TIME;
+    // Parpadeo durante el último segundo
+    const apagada  = ship.speedTimer < 1 && Math.floor(ship.speedTimer * 8) % 2 === 0;
+
     ctx.fillStyle = '#4ef';
     ctx.textAlign = 'left';
     ctx.fillText(`VELOCIDAD x2  ${ship.speedTimer.toFixed(1)}s`, 14, H - 14);
+
+    if (!apagada) {
+      ctx.strokeStyle = '#4ef';
+      ctx.lineWidth   = 5;
+      ctx.beginPath();
+      ctx.moveTo(14, H - 8);
+      ctx.lineTo(14 + 140 * ratio, H - 8);
+      ctx.stroke();
+    }
   }
 }
 
