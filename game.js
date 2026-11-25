@@ -62,6 +62,11 @@ const RADII  = [0, 16, 30, 50];   // por tamaño 1, 2, 3
 const SPEEDS = [0, 85, 55, 32];   // velocidad base por tamaño
 const POINTS = [0, 100, 50, 20];  // puntos por tamaño
 
+// Asteroide rápido: variante de dificultad extra
+const FAST_MULT         = 2.5;   // multiplicador de velocidad
+const FAST_BONUS        = 50;    // puntos extra al destruirlo
+const FAST_LEVEL_CHANCE = 0.55;  // probabilidad de uno por nivel
+
 class Asteroid {
   constructor(x, y, size = 3) {
     this.x    = x;
@@ -69,6 +74,7 @@ class Asteroid {
     this.size = size;
     this.radius = RADII[size];
     this.dead = false;
+    this.strokeColor = '#fff';   // los rápidos lo cambian a rojo
 
     const angle = rand(0, Math.PI * 2);
     const speed = SPEEDS[size] + rand(-15, 15);
@@ -105,7 +111,7 @@ class Asteroid {
     ctx.save();
     ctx.translate(this.x, this.y);
     ctx.rotate(this.rot);
-    ctx.strokeStyle = '#fff';
+    ctx.strokeStyle = this.strokeColor;
     ctx.lineWidth   = 1.5;
     ctx.lineJoin    = 'round';
     ctx.beginPath();
@@ -115,6 +121,63 @@ class Asteroid {
     ctx.closePath();
     ctx.stroke();
     ctx.restore();
+  }
+}
+
+// Variante rápida: solo aparece de tamaño grande y es mucho más veloz que el resto
+class FastAsteroid extends Asteroid {
+  constructor(x, y) {
+    super(x, y, 3);
+    this.fast        = true;
+    this.strokeColor = '#f55';
+    this.vx *= FAST_MULT;
+    this.vy *= FAST_MULT;
+    this.trail = [];   // historial de posiciones para la cola de cometa
+  }
+
+  update(dt) {
+    super.update(dt);
+
+    // Historial de posiciones para la cola de cometa
+    this.trail.unshift({ x: this.x, y: this.y });
+    if (this.trail.length > 14) this.trail.pop();
+
+    // Brasas: nacen en un vértice (saliente) y salen despedidas
+    // hacia fuera + hacia atrás, como chispas de un meteoro
+    for (let i = 0; i < 2; i++) {
+      const [ox, oy] = this.verts[randInt(0, this.verts.length - 1)];
+      const cos = Math.cos(this.rot);
+      const sin = Math.sin(this.rot);
+      const px  = this.x + ox * cos - oy * sin;   // vértice girado con el asteroide
+      const py  = this.y + ox * sin + oy * cos;
+
+      const p = new Particle(px, py,
+        ['255,85,85', '255,150,60', '255,210,90'][randInt(0, 2)]);
+      const back = Math.atan2(-this.vy, -this.vx) + rand(-0.5, 0.5);
+      const out  = Math.atan2(py - this.y, px - this.x);   // dirección radial de la punta
+      const sp   = rand(20, 90);
+      p.vx = Math.cos(back) * sp + Math.cos(out) * sp * 0.45;
+      p.vy = Math.sin(back) * sp + Math.sin(out) * sp * 0.45;
+      p.life = p.ttl = rand(0.25, 0.5);
+      particles.push(p);
+    }
+  }
+
+  draw() {
+    // Cola de cometa: segmentos que se desvanecen y afinan hacia atrás
+    for (let i = this.trail.length - 1; i > 0; i--) {
+      const t = 1 - i / this.trail.length;   // 1 junto al asteroide, 0 en la punta
+      const seg = Math.hypot(this.trail[i].x - this.trail[i - 1].x,
+                             this.trail[i].y - this.trail[i - 1].y);
+      if (seg > 60) continue;   // corte al cruzar el borde de pantalla (wrap)
+      ctx.strokeStyle = `rgba(255, ${85 + Math.floor(80 * t)}, ${Math.floor(60 * t)}, ${(0.6 * t).toFixed(2)})`;
+      ctx.lineWidth = 1 + 3.5 * t;
+      ctx.beginPath();
+      ctx.moveTo(this.trail[i].x, this.trail[i].y);
+      ctx.lineTo(this.trail[i - 1].x, this.trail[i - 1].y);
+      ctx.stroke();
+    }
+    super.draw();
   }
 }
 
@@ -296,13 +359,19 @@ let deadTimer;
 
 function spawnAsteroids(count) {
   const SAFE_DIST = 130;
+  // El primer asteroide del nivel puede ser uno rápido
+  const hayRapido = Math.random() < FAST_LEVEL_CHANCE;
   for (let i = 0; i < count; i++) {
     let x, y;
     do {
       x = rand(0, W);
       y = rand(0, H);
     } while (Math.hypot(x - W / 2, y - H / 2) < SAFE_DIST);
-    asteroids.push(new Asteroid(x, y, 3));
+    if (i === 0 && hayRapido) {
+      asteroids.push(new FastAsteroid(x, y));
+    } else {
+      asteroids.push(new Asteroid(x, y, 3));
+    }
   }
 }
 
@@ -386,7 +455,8 @@ function update(dt) {
         b.dead = true;
         a.dead = true;
         score += POINTS[a.size];
-        explode(a.x, a.y, a.size * 5);
+        if (a.fast) score += FAST_BONUS;   // bonus por el asteroide rápido
+        explode(a.x, a.y, a.size * 5, a.fast ? '255,85,85' : '255,255,255');
         newAsteroids.push(...a.split());
         // Probabilidad de soltar un power-up de velocidad
         if (Math.random() < DROP_CHANCE) powerUps.push(new PowerUp(a.x, a.y));
