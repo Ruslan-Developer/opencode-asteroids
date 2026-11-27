@@ -31,9 +31,13 @@ const randInt = (min, max) => Math.floor(rand(min, max + 1));
 
 // ── Skins (apariencias de la nave) ────────────────────────────────────────────
 // Cada skin define silueta, detalles internos y paleta. `shape` es un polígono
-// cerrado; `details` son polilíneas abiertas extra (array de puntos [x, y], u
-// objetos `{ pts, color }` para darles un color propio); `dash` opcional para
-// trazo discontinuo; `flameX` es el borde trasero donde nace la llama.
+// cerrado; `details` son polilíneas extra (array de puntos [x, y], u objetos
+// `{ pts, color, fill }` con color y relleno propios); `shapeFill` rellena la
+// silueta; `dash` opcional para trazo discontinuo; `flameX` es el borde trasero
+// donde nace la llama. Efectos exclusivos opt-in: `glow` (resplandor, con
+// boostColor/boostBlur al activar el power-up), `sparkle` (colores RGB de la
+// estela de chispas al propulsar), `wings` (alas desplegables animadas) e
+// `iconShape` (silueta estática alternativa para los iconos de vidas).
 const SKINS = [
   {
     name: 'Clásica',
@@ -94,16 +98,38 @@ const SKINS = [
     color: '#fff',                          // traje espacial blanco
     boost: '#f74',                          // destello naranja-rojo de su láser
     flame: 'rgba(255, 95, 50, 0.85)',
-    flameX: -6,
-    // Casco abombado con alas desplegadas hacia atrás, como Buzz al despegar
-    shape: [[18, 0], [10, -8], [0, -9], [-15, -15], [-18, -9], [-8, -5],
-            [-6, 0], [-8, 5], [-18, 9], [-15, 15], [0, 9], [10, 8]],
+    flameX: -7,
+    shapeFill: 'rgba(255, 255, 255, 0.08)', // casco con cuerpo translúcido
+    glow: { color: '#a6f', blur: 8, boostColor: '#f74', boostBlur: 14 },
+    sparkle: ['166,110,255', '140,245,70'], // estela violeta y lima al propulsar
+    // Casco redondeado con muesca trasera
+    shape: [[17, 0], [12, -7], [4, -9], [-4, -9], [-8, -6], [-5, 0],
+            [-8, 6], [-4, 9], [4, 9], [12, 7]],
+    // Alas desplegables: giran sobre el pivote al propulsar (0) y se pliegan (fold)
+    wings: {
+      pivot: [-5, -4],
+      fold: 0.9,
+      fill: 'rgba(166, 110, 255, 0.25)',
+      tipsColor: '#a6f',
+      pts: [[-3, -7], [-13, -14], [-18, -16], [-21, -12], [-16, -6], [-9, -4]],
+      tips: [[-19, -15.5], [-20, -12.5]],
+    },
     details: [
-      { color: '#a6f', pts: [[11, -5], [8, -6], [8, 6], [11, 5]] },   // capucha/collar
-      { color: '#8f4', pts: [[4, -3], [0, -3], [0, 3], [4, 3]] },     // panel de pecho
-      { color: '#a6f', pts: [[-13, -13], [-16.5, -10]] },             // punta de ala
-      { color: '#a6f', pts: [[-13, 13], [-16.5, 10]] },               // punta de ala
+      // Casco burbuja translúcido con anillo violeta
+      { pts: [[17.5, 0], [15.6, -4.6], [11, -6.5], [6.4, -4.6], [4.5, 0],
+              [6.4, 4.6], [11, 6.5], [15.6, 4.6]],
+        color: '#a6f', fill: 'rgba(170, 220, 255, 0.15)' },
+      // Capucha/collar violeta tras el casco
+      { pts: [[3, -7], [0, -7.5], [0, 7.5], [3, 7]], color: '#a6f' },
+      // Panel de control verde lima del pecho, con botoncitos
+      { pts: [[1, -3], [-3, -3], [-3, 3], [1, 3]],
+        color: '#8f4', fill: 'rgba(140, 245, 70, 0.45)' },
+      { pts: [[-2, -1.5], [-2, -0.5]], color: '#8f4' },
+      { pts: [[-2, 0.5], [-2, 1.5]], color: '#8f4' },
     ],
+    // Silueta estática con alas abiertas para los iconos de vidas
+    iconShape: [[18, 0], [10, -8], [0, -9], [-15, -15], [-18, -9], [-8, -5],
+                [-6, 0], [-8, 5], [-18, 9], [-15, 15], [0, 9], [10, 8]],
   },
 ];
 
@@ -129,12 +155,14 @@ function cycleSkin() {
   skinToastTimer = 1.6;
 }
 
-// Traza una polilínea con los puntos [x, y]; cerrada si forma un polígono
-function strokePolyline(pts, closed) {
+// Traza una polilínea con los puntos [x, y]; cerrada si forma un polígono.
+// `fill` (opcional) rellena el polígono antes de trazarlo.
+function strokePolyline(pts, closed, fill) {
   ctx.beginPath();
   ctx.moveTo(pts[0][0], pts[0][1]);
   for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
   if (closed) ctx.closePath();
+  if (fill) { ctx.fillStyle = fill; ctx.fill(); }
   ctx.stroke();
 }
 
@@ -306,6 +334,7 @@ class Ship {
     this.shootCooldown = 0;
     this.speedTimer    = 0;
     this.dead          = false;
+    this.wingAngle     = SKINS[skinIndex].wings?.fold ?? 0;   // alas plegadas al aparecer
   }
 
   update(dt) {
@@ -327,6 +356,27 @@ class Ship {
     if (this.thrusting) {
       this.vx += Math.cos(this.angle) * THRUST * dt;
       this.vy += Math.sin(this.angle) * THRUST * dt;
+    }
+
+    // Alas desplegables: se abren al propulsar y se recogen al soltar
+    const skin = SKINS[skinIndex];
+    if (skin.wings) {
+      const target = this.thrusting ? 0 : skin.wings.fold;
+      this.wingAngle += (target - this.wingAngle) * Math.min(1, dt * 6);
+    }
+
+    // Estela de chispas exclusiva (violeta y lima) mientras propulsa
+    if (this.thrusting && skin.sparkle && Math.random() < 0.7) {
+      const p = new Particle(
+        this.x + Math.cos(this.angle) * skin.flameX,
+        this.y + Math.sin(this.angle) * skin.flameX,
+        skin.sparkle[randInt(0, skin.sparkle.length - 1)]);
+      const back = this.angle + Math.PI + rand(-0.5, 0.5);
+      const sp   = rand(25, 90);
+      p.vx = Math.cos(back) * sp + this.vx * 0.5;
+      p.vy = Math.sin(back) * sp + this.vy * 0.5;
+      p.life = p.ttl = rand(0.3, 0.6);
+      particles.push(p);
     }
 
     this.vx *= DRAG;
@@ -361,13 +411,23 @@ class Ship {
     ctx.lineWidth   = 1.5;
     ctx.lineJoin    = 'round';
 
-    // Silueta según la skin activa
-    strokePolyline(skin.shape, true);
+    // Resplandor de las skins que lo definen (con boost cambia a su color real)
+    if (skin.glow) {
+      ctx.shadowColor = boosted && skin.glow.boostColor ? skin.glow.boostColor : skin.glow.color;
+      ctx.shadowBlur  = boosted && skin.glow.boostBlur  ? skin.glow.boostBlur  : skin.glow.blur;
+    }
 
-    // Detalles internos de la skin (los que definen `color` lo sobreescriben)
+    // Alas desplegables, detrás del casco
+    if (skin.wings) this.drawWings(skin.wings, base);
+
+    // Silueta según la skin activa (con relleno translúcido si lo define)
+    strokePolyline(skin.shape, true, skin.shapeFill);
+
+    // Detalles internos de la skin (los que definen `color` lo sobreescriben;
+    // los que definen `fill` se cierran y rellenan antes del trazo)
     for (const d of skin.details) {
       if (d.color) ctx.strokeStyle = d.color;
-      strokePolyline(d.pts ?? d, false);
+      strokePolyline(d.pts ?? d, !!d.fill, d.fill);
       if (d.color) ctx.strokeStyle = base;
     }
 
@@ -383,6 +443,27 @@ class Ship {
     }
 
     ctx.restore();
+  }
+
+  // Par de alas desplegables: la inferior es el espejo de la superior; giran
+  // alrededor del pivote según wingAngle (0 = desplegadas, fold = plegadas)
+  drawWings(w, base) {
+    for (const m of [1, -1]) {
+      const a  = this.wingAngle * m;
+      const c  = Math.cos(a), s = Math.sin(a);
+      const cy = w.pivot[1] * m;
+      const xf = p => {
+        const ox = p[0] - w.pivot[0];
+        const oy = (p[1] - w.pivot[1]) * m;
+        return [w.pivot[0] + ox * c - oy * s, cy + ox * s + oy * c];
+      };
+      strokePolyline(w.pts.map(xf), true, w.fill);
+      if (w.tips) {
+        ctx.strokeStyle = w.tipsColor ?? base;
+        strokePolyline(w.tips.map(xf), false);
+        ctx.strokeStyle = base;
+      }
+    }
   }
 }
 
@@ -618,7 +699,7 @@ function drawLifeIcon(x, y) {
   ctx.lineWidth   = 2.7;   // 1.2 real tras la escala
   ctx.lineJoin    = 'round';
   ctx.setLineDash([]);   // el icono siempre con trazo sólido
-  strokePolyline(skin.shape, true);
+  strokePolyline(skin.iconShape ?? skin.shape, true);
   ctx.restore();
 }
 

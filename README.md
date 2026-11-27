@@ -45,3 +45,4 @@ Luego visita `http://localhost:3000`.
 - Asteroides se parten en fragmentos más pequeños al ser destruidos
 - Partículas de explosión al destruir asteroides
 - 6 skins de nave (formas y colores propias) seleccionables con la tecla `C`, guardadas entre sesiones
+- Skin exclusiva «Russ Lightyear»: alas que se despliegan al propulsar, casco burbuja, resplandor y estela de chispas
