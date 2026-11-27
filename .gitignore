@@ -1,1 +1,5 @@
+# Worktrees de desarrollo (shield, skins, triple-shot)
+.worktrees/
 
+# Configuración local del editor
+.vscode/
