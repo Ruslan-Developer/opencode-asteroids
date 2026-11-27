@@ -376,10 +376,40 @@ const RADII  = [0, 16, 30, 50];   // por tamaño 1, 2, 3
 const SPEEDS = [0, 85, 55, 32];   // velocidad base por tamaño
 const POINTS = [0, 100, 50, 20];  // puntos por tamaño
 
-// Asteroide rápido: variante de dificultad extra
+// Asteroide rápido: cometa de hielo, variante de dificultad extra
 const FAST_MULT         = 2.5;   // multiplicador de velocidad
 const FAST_BONUS        = 50;    // puntos extra al destruirlo
 const FAST_LEVEL_CHANCE = 0.55;  // probabilidad de uno por nivel
+
+// Asteroide frágil: inestable, se hace añicos al chocar con otro asteroide
+// (o al recibir un disparo) — variante de caos y espectáculo
+const FRAGIL_LEVEL_CHANCE = 0.4;   // dado por cada hueco libre: ~65% de niveles
+                                   // con frágil y ~16% con dos a la vez
+const FRAGIL_TROZOS       = 3;     // trozos en que se rompe al estallar
+
+// Catálogo de familias de silueta: cada perfil es una «receta» de forma que
+// combina armónicos (pares [frecuencia, amplitud] sumados como senos de fase
+// aleatoria), rugosidad por vértice y número de vértices. Opciones extra:
+// `escala` deforma el contorno (p. ej. aplastado) y `suavizado` (0–1) acerca
+// el trazo a un polígono recto para rocas angulosas (1 = curva plena). Todos
+// los perfiles se renormalizan al radio de colisión en el constructor.
+const SHAPE_PROFILES = [
+  { nombre: 'clásica',    armonicos: [[2, 0.13], [3, 0.08], [7, 0.05]], ruido: 0.02,  nVerts: [14, 18] },
+  { nombre: 'alargada',   armonicos: [[1, 0.22], [2, 0.06]],            ruido: 0.015, nVerts: [16, 20], escala: [1.2, 0.82] },
+  { nombre: 'huevo',      armonicos: [[1, 0.42], [2, 0.08]],            ruido: 0.02,  nVerts: [14, 18] },
+  { nombre: 'cacahuete',  armonicos: [[2, 0.32], [4, 0.05]],            ruido: 0.02,  nVerts: [16, 22] },
+  { nombre: 'trébol',     armonicos: [[3, 0.30], [2, 0.05]],            ruido: 0.02,  nVerts: [18, 24] },
+  { nombre: 'espinuda',   armonicos: [[5, 0.22], [3, 0.08]],            ruido: 0.03,  nVerts: [18, 24] },
+  { nombre: 'sierra',     armonicos: [[9, 0.13], [5, 0.07]],            ruido: 0.03,  nVerts: [22, 28], suavizado: 0.55 },
+  { nombre: 'facetada',   armonicos: [[3, 0.12], [2, 0.08]],            ruido: 0.05,  nVerts: [9, 11],  suavizado: 0.12 },
+  { nombre: 'lunar',      armonicos: [[2, 0.04], [3, 0.03]],            ruido: 0.015, nVerts: [18, 24] },
+  { nombre: 'aplastada',  armonicos: [[2, 0.10], [3, 0.06]],            ruido: 0.02,  nVerts: [16, 20], escala: [1, 0.66] },
+  { nombre: 'crestada',   armonicos: [[2, 0.16], [6, 0.09]],            ruido: 0.02,  nVerts: [20, 26] },
+  { nombre: 'erosionada', armonicos: [[4, 0.15], [2, 0.06]],            ruido: 0.12,  nVerts: [10, 12], suavizado: 0.75 },
+  { nombre: 'binaria',    armonicos: [[1, 0.20], [2, 0.24]],            ruido: 0.025, nVerts: [16, 20] },
+  { nombre: 'nudo',       armonicos: [[4, 0.26], [2, 0.06]],            ruido: 0.02,  nVerts: [18, 24] },
+  { nombre: 'caótica',    armonicos: [[3, 0.14], [5, 0.10], [7, 0.08]], ruido: 0.09,  nVerts: [18, 24] },
+];
 
 // ── Asteroide realista: horneado del sprite ──────────────────────────────────
 // Cada asteroide «hornea» una sola vez su aspecto completo (volumen, cráteres,
@@ -413,15 +443,23 @@ const PALETTES = [
 ];
 
 // Traza la silueta como curva cerrada suave: curvas cuadráticas entre los
-// puntos medios de vértices consecutivos, con cada vértice como control.
-function traceSilhouette(g, verts) {
+// puntos medios de vértices consecutivos. `tension` (0–1) acerca el punto de
+// control al centro de la cuerda: 1 = curva plena (vértice como control) y
+// 0 = polígono de rectas, para siluetas facetadas.
+function traceSilhouette(g, verts, tension = 1) {
   const n = verts.length;
   g.beginPath();
   g.moveTo((verts[n - 1][0] + verts[0][0]) / 2, (verts[n - 1][1] + verts[0][1]) / 2);
   for (let i = 0; i < n; i++) {
+    const p = verts[(i - 1 + n) % n];
     const v = verts[i];
     const w = verts[(i + 1) % n];
-    g.quadraticCurveTo(v[0], v[1], (v[0] + w[0]) / 2, (v[1] + w[1]) / 2);
+    const mx = (v[0] + w[0]) / 2, my = (v[1] + w[1]) / 2;   // destino: punto medio
+    // Control interpolado entre el centro de la cuerda (tensión 0, recta)
+    // y el propio vértice (tensión 1, curva original)
+    const cx = (p[0] + 2 * v[0] + w[0]) / 4;
+    const cy = (p[1] + 2 * v[1] + w[1]) / 4;
+    g.quadraticCurveTo(cx + (v[0] - cx) * tension, cy + (v[1] - cy) * tension, mx, my);
   }
   g.closePath();
 }
@@ -443,7 +481,8 @@ function silhouetteRadius(verts, ang) {
 
 // Pinta el asteroide completo en un canvas offscreen y lo devuelve. `tint`
 // (opcional) colorea el resultado, p. ej. el rojizo del asteroide rápido.
-function bakeAsteroid(verts, radius, palette, tint = null) {
+// `tension` (opcional) ajusta el redondeado de la silueta (véase traceSilhouette).
+function bakeAsteroid(verts, radius, palette, tint = null, tension = 1) {
   const lado = Math.ceil(radius * 2 + 8);   // margen para el trazo del borde
   const cv   = document.createElement('canvas');
   cv.width   = cv.height = lado;
@@ -453,7 +492,7 @@ function bakeAsteroid(verts, radius, palette, tint = null) {
 
   // Volumen: gradiente radial desplazado hacia la luz — cara iluminada clara
   // y terminador oscuro en el borde opuesto
-  traceSilhouette(g, verts);
+  traceSilhouette(g, verts, tension);
   const volumen = g.createRadialGradient(
     LIGHT.x * radius * 0.45, LIGHT.y * radius * 0.45, radius * 0.1,
     0, 0, radius * 1.3);
@@ -545,7 +584,7 @@ function bakeAsteroid(verts, radius, palette, tint = null) {
 
   // Borde con degradado a lo largo del eje de luz: arista iluminada en la cara
   // de la luz y contorno que se funde con el fondo en la cara oculta
-  traceSilhouette(g, verts);
+  traceSilhouette(g, verts, tension);
   const borde = g.createLinearGradient(
     LIGHT.x * radius, LIGHT.y * radius,
     -LIGHT.x * radius, -LIGHT.y * radius);
@@ -569,7 +608,7 @@ function bakeAsteroid(verts, radius, palette, tint = null) {
 }
 
 class Asteroid {
-  constructor(x, y, size = 3) {
+  constructor(x, y, size = 3, perfil = null) {
     this.x    = x;
     this.y    = y;
     this.size = size;
@@ -583,29 +622,32 @@ class Asteroid {
     this.rotSpeed = rand(-1.2, 1.2);
     this.rot = rand(0, Math.PI * 2);
 
-    // Silueta «papa»: suma de ondas (lóbulos amplios + rugosidad fina) con
-    // fases aleatorias propias de cada asteroide, normalizada para que el
-    // saliente máximo sea exactamente el radio de colisión
-    const f1 = rand(0, Math.PI * 2);
-    const f2 = rand(0, Math.PI * 2);
-    const f3 = rand(0, Math.PI * 2);
-    const n  = randInt(14, 18);
+    // Silueta: familia de forma del catálogo (o heredada del padre al
+    // partirse), con fases aleatorias propias de cada asteroide
+    this.perfil  = perfil ?? SHAPE_PROFILES[randInt(0, SHAPE_PROFILES.length - 1)];
+    this.tension = this.perfil.suavizado ?? 1;
+    const n      = randInt(this.perfil.nVerts[0], this.perfil.nVerts[1]);
+    const fases  = this.perfil.armonicos.map(() => rand(0, Math.PI * 2));
     const brutos = [];
-    let rMax = 0;
     for (let i = 0; i < n; i++) {
       const a = (i / n) * Math.PI * 2;
-      const r = 1
-        + 0.13 * Math.sin(a * 2 + f1)   // lóbulo amplio (forma de patata)
-        + 0.08 * Math.sin(a * 3 + f2)   // lóbulo medio
-        + 0.05 * Math.sin(a * 7 + f3)   // rugosidad fina
-        + rand(-0.02, 0.02);            // irregularidad por vértice
-      brutos.push([a, r]);
-      if (r > rMax) rMax = r;
+      let r = 1;
+      this.perfil.armonicos.forEach(([f, amp], k) => { r += amp * Math.sin(a * f + fases[k]); });
+      r += rand(-this.perfil.ruido, this.perfil.ruido);   // irregularidad por vértice
+      brutos.push(r);
     }
-    this.verts = brutos.map(([a, r]) => {
-      const rr = (r / rMax) * this.radius;
-      return [Math.cos(a) * rr, Math.sin(a) * rr];
+
+    // Polares → cartesianas, con la deformación opcional del perfil
+    const [sx, sy] = this.perfil.escala ?? [1, 1];
+    this.verts = brutos.map((r, i) => {
+      const a = (i / n) * Math.PI * 2;
+      return [Math.cos(a) * r * sx, Math.sin(a) * r * sy];
     });
+
+    // Normalización: el saliente máximo es exactamente el radio de colisión
+    let dMax = 0;
+    for (const [px, py] of this.verts) dMax = Math.max(dMax, Math.hypot(px, py));
+    this.verts = this.verts.map(([px, py]) => [px * this.radius / dMax, py * this.radius / dMax]);
 
     // Aspecto realista horneado una sola vez a un canvas offscreen
     this.palette = PALETTES[randInt(0, PALETTES.length - 1)];
@@ -615,7 +657,7 @@ class Asteroid {
 
   // Vuelca el aspecto completo del asteroide a this.sprite (canvas offscreen)
   bake() {
-    this.sprite = bakeAsteroid(this.verts, this.radius, this.palette, this.tint);
+    this.sprite = bakeAsteroid(this.verts, this.radius, this.palette, this.tint, this.tension);
   }
 
   update(dt) {
@@ -626,9 +668,10 @@ class Asteroid {
 
   split() {
     if (this.size <= 1) return [];
+    // Los fragmentos heredan la familia de silueta del asteroide padre
     return [
-      new Asteroid(this.x, this.y, this.size - 1),
-      new Asteroid(this.x, this.y, this.size - 1),
+      new Asteroid(this.x, this.y, this.size - 1, this.perfil),
+      new Asteroid(this.x, this.y, this.size - 1, this.perfil),
     ];
   }
 
@@ -641,62 +684,197 @@ class Asteroid {
   }
 }
 
-// Variante rápida: solo aparece de tamaño grande y es mucho más veloz que el resto
+// Puff de vapor horneado una vez: manchas radiales suaves blanco-azuladas
+// solapadas (nube irregular, no un círculo perfecto). En pantalla solo se
+// dibuja escalado con drawImage, así que aguantan cientos a 60 fps.
+const SPRITE_VAPOR = (() => {
+  const lado = 64;
+  const cv   = document.createElement('canvas');
+  cv.width   = cv.height = lado;
+  const g    = cv.getContext('2d');
+  for (const [cx, cy, r, a] of [[32, 32, 30, 0.5], [22, 26, 18, 0.35], [43, 38, 15, 0.3]]) {
+    const grad = g.createRadialGradient(cx, cy, 0, cx, cy, r);
+    grad.addColorStop(0, `rgba(235, 245, 255, ${a})`);
+    grad.addColorStop(1, 'rgba(235, 245, 255, 0)');
+    g.fillStyle = grad;
+    g.beginPath();
+    g.arc(cx, cy, r, 0, Math.PI * 2);
+    g.fill();
+  }
+  return cv;
+})();
+
+// Puff de vapor: nube que nace junto a la roca, frena, se expande y se
+// disipa. Turbulencia = deriva aleatoria cada frame, para que el vapor se
+// revuelva en vez de ir en línea recta.
+class PuffVapor {
+  constructor(x, y, vx, vy, r, crece, vida, alfa) {
+    this.x = x;
+    this.y = y;
+    this.vx = vx;
+    this.vy = vy;
+    this.r   = r;      // radio actual
+    this.gr  = crece;  // expansión en px/s
+    this.life = this.ttl = vida;
+    this.alfa = alfa;
+    this.dead = false;
+  }
+
+  update(dt) {
+    // Frenado del chorro + agitación suave: el rastro se queda atrás casi
+    // sin revolverse, como la estela de condensación de un jet
+    const freno = Math.max(0, 1 - 2.4 * dt);
+    this.vx = this.vx * freno + rand(-40, 40) * dt;
+    this.vy = this.vy * freno + rand(-40, 40) * dt;
+    this.x  += this.vx * dt;
+    this.y  += this.vy * dt;
+    this.r  += this.gr * dt;
+    this.ttl -= dt;
+    if (this.ttl <= 0) this.dead = true;
+  }
+
+  draw() {
+    const t = this.ttl / this.life;   // 1 al nacer → 0 al disiparse
+    ctx.globalAlpha = this.alfa * Math.min(1, 4 * (1 - t)) * t;
+    ctx.drawImage(SPRITE_VAPOR, this.x - this.r, this.y - this.r, this.r * 2, this.r * 2);
+    ctx.globalAlpha = 1;
+  }
+}
+
+// Ráfaga de vapor: nube radial de puffs, para el estallido final del cometa
+function rafagaVapor(x, y, n = 12) {
+  const puffs = [];
+  for (let i = 0; i < n; i++) {
+    const a  = rand(0, Math.PI * 2);
+    const sp = rand(20, 90);
+    puffs.push(new PuffVapor(
+      x + Math.cos(a) * rand(0, 18), y + Math.sin(a) * rand(0, 18),
+      Math.cos(a) * sp, Math.sin(a) * sp,
+      rand(8, 16), rand(30, 60), rand(0.5, 1), rand(0.4, 0.65)));
+  }
+  return puffs;
+}
+
+// Variante rápida: cometa de hielo, mucho más veloz que el resto. Deja un
+// rastro fino de vapor blanco-azulado, ceñido a su trayectoria, que se va
+// disipando lentamente detrás.
 class FastAsteroid extends Asteroid {
   constructor(x, y) {
     super(x, y, 3);
     this.fast = true;
-    // Tinte rojizo horneado sobre su sprite, para conservar su identidad
-    this.tint = 'rgba(255, 60, 40, 0.28)';
+    // Tinte azul hielo horneado sobre su sprite, para conservar su identidad
+    this.tint = 'rgba(120, 190, 255, 0.30)';
     this.bake();
     this.vx *= FAST_MULT;
     this.vy *= FAST_MULT;
-    this.trail = [];   // historial de posiciones para la cola de cometa
   }
 
   update(dt) {
     super.update(dt);
 
-    // Historial de posiciones para la cola de cometa
-    this.trail.unshift({ x: this.x, y: this.y });
-    if (this.trail.length > 14) this.trail.pop();
-
-    // Brasas: nacen en un vértice (saliente) y salen despedidas
-    // hacia fuera + hacia atrás, como chispas de un meteoro
+    // Chorro de vapor: puffs que nacen solo en vértices del hemisferio
+    // trasero (los que miran en contra del movimiento), heredan parte de la
+    // velocidad de la roca y salen hacia atrás con dispersión lateral
+    const cos  = Math.cos(this.rot);
+    const sin  = Math.sin(this.rot);
+    const back = Math.atan2(-this.vy, -this.vx);
     for (let i = 0; i < 2; i++) {
+      // Busca un vértice trasero: su dirección radial (girada con la roca)
+      // debe abrirse en contra del movimiento
+      let ox = 0, oy = 0, out = back;
+      for (let k = 0; k < 8; k++) {
+        [ox, oy] = this.verts[randInt(0, this.verts.length - 1)];
+        out = Math.atan2(ox * sin + oy * cos, ox * cos - oy * sin);
+        if (Math.cos(out - back) > 0.25) break;
+      }
+      const px = this.x + ox * cos - oy * sin;
+      const py = this.y + ox * sin + oy * cos;
+      const aB = back + rand(-0.25, 0.25);   // chorro ceñido a la ruta
+      const sp = rand(25, 60);
+
+      vapores.push(new PuffVapor(
+        px, py,
+        this.vx * 0.5 + Math.cos(aB) * sp + Math.cos(out) * 15,
+        this.vy * 0.5 + Math.sin(aB) * sp + Math.sin(out) * 15,
+        rand(3, 5.5),        // radio al nacer: rastro fino
+        rand(12, 25),        // expansión lenta
+        rand(0.8, 1.4),      // vida larga: el rastro se estira atrás
+        rand(0.25, 0.42)));  // opacidad tenue
+    }
+  }
+
+  // La estela no se dibuja aquí: vive en el arreglo global `vapores` y se
+  // pinta en su propio pase, detrás de los asteroides. El sprite horneado
+  // del cometa se dibuja con el Asteroid.draw() heredado.
+}
+
+// Asteroide frágil: inestable, con grietas ámbar pulsantes. Al estallar —por
+// disparo, escudo o choque contra otro asteroide— se rompe en varios trozos
+// repartidos en círculo, heredando la familia de silueta del padre.
+class FragilAsteroid extends Asteroid {
+  constructor(x, y) {
+    super(x, y, 3);
+    this.fragil = true;
+    // Tinte ámbar horneado sobre su sprite, para conservar su identidad
+    this.tint = 'rgba(255, 190, 60, 0.30)';
+    this.bake();
+    this.fase = rand(0, Math.PI * 2);   // desfase propio del pulso del halo
+  }
+
+  // Añicos: trozos repartidos en círculo, naciendo separados del centro y
+  // saliendo despedidos hacia fuera (los hijos son asteroides normales,
+  // así que no hay reacciones en cadena)
+  split() {
+    if (this.size <= 1) return [];
+    const trozos = [];
+    for (let i = 0; i < FRAGIL_TROZOS; i++) {
+      const ang = (i / FRAGIL_TROZOS) * Math.PI * 2 + rand(-0.4, 0.4);
+      const t   = new Asteroid(this.x + Math.cos(ang) * this.radius * 0.4,
+                               this.y + Math.sin(ang) * this.radius * 0.4,
+                               this.size - 1, this.perfil);
+      const sp = rand(25, 60);
+      t.vx += Math.cos(ang) * sp;
+      t.vy += Math.sin(ang) * sp;
+      trozos.push(t);
+    }
+    return trozos;
+  }
+
+  update(dt) {
+    super.update(dt);
+
+    // Chispas ámbar ocasionales: la roca cruge sin parar
+    if (Math.random() < 0.08) {
       const [ox, oy] = this.verts[randInt(0, this.verts.length - 1)];
       const cos = Math.cos(this.rot);
       const sin = Math.sin(this.rot);
-      const px  = this.x + ox * cos - oy * sin;   // vértice girado con el asteroide
-      const py  = this.y + ox * sin + oy * cos;
-
-      const p = new Particle(px, py,
-        ['255,85,85', '255,150,60', '255,210,90'][randInt(0, 2)]);
-      const back = Math.atan2(-this.vy, -this.vx) + rand(-0.5, 0.5);
-      const out  = Math.atan2(py - this.y, px - this.x);   // dirección radial de la punta
-      const sp   = rand(20, 90);
-      p.vx = Math.cos(back) * sp + Math.cos(out) * sp * 0.45;
-      p.vy = Math.sin(back) * sp + Math.sin(out) * sp * 0.45;
-      p.life = p.ttl = rand(0.25, 0.5);
+      const p   = new Particle(this.x + ox * cos - oy * sin,
+                               this.y + ox * sin + oy * cos, '255,190,80');
+      const fuera = rand(0, Math.PI * 2);
+      const sp    = rand(15, 50);
+      p.vx = Math.cos(fuera) * sp;
+      p.vy = Math.sin(fuera) * sp;
+      p.life = p.ttl = rand(0.2, 0.4);
       particles.push(p);
     }
   }
 
   draw() {
-    // Cola de cometa: segmentos que se desvanecen y afinan hacia atrás
-    for (let i = this.trail.length - 1; i > 0; i--) {
-      const t = 1 - i / this.trail.length;   // 1 junto al asteroide, 0 en la punta
-      const seg = Math.hypot(this.trail[i].x - this.trail[i - 1].x,
-                             this.trail[i].y - this.trail[i - 1].y);
-      if (seg > 60) continue;   // corte al cruzar el borde de pantalla (wrap)
-      ctx.strokeStyle = `rgba(255, ${85 + Math.floor(80 * t)}, ${Math.floor(60 * t)}, ${(0.6 * t).toFixed(2)})`;
-      ctx.lineWidth = 1 + 3.5 * t;
-      ctx.beginPath();
-      ctx.moveTo(this.trail[i].x, this.trail[i].y);
-      ctx.lineTo(this.trail[i - 1].x, this.trail[i - 1].y);
-      ctx.stroke();
-    }
     super.draw();
+
+    // Halo pulsante aditivo: energía inestable escapando de las grietas
+    const r = this.radius * 1.1 * (0.9 + 0.1 * Math.sin(animClock * 5 + this.fase));
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const g = ctx.createRadialGradient(this.x, this.y, 0, this.x, this.y, r);
+    g.addColorStop(0,   'rgba(255, 200, 90, 0.22)');
+    g.addColorStop(0.6, 'rgba(255, 160, 50, 0.10)');
+    g.addColorStop(1,   'rgba(255, 120, 30, 0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(this.x, this.y, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
   }
 }
 
@@ -1227,7 +1405,7 @@ class PowerUp {
 }
 
 // ── Estado del juego ──────────────────────────────────────────────────────────
-let ship, bullets, asteroids, particles, powerUps;
+let ship, bullets, asteroids, particles, vapores, powerUps;
 let score, lives, level;
 let state;      // 'playing' | 'dead' | 'gameover'
 let deadTimer;
@@ -1235,16 +1413,30 @@ let animClock = 0;   // reloj continuo para animaciones (respiración del escudo
 
 function spawnAsteroids(count) {
   const SAFE_DIST = 130;
-  // El primer asteroide del nivel puede ser uno rápido
+  // El primer asteroide del nivel puede ser rápido; hasta dos más pueden ser
+  // frágiles (tiradas independientes): a veces hay dos y pueden llegar a
+  // chocar entre ellos
   const hayRapido = Math.random() < FAST_LEVEL_CHANCE;
+  let fragiles    = (Math.random() < FRAGIL_LEVEL_CHANCE ? 1 : 0)
+                  + (Math.random() < FRAGIL_LEVEL_CHANCE ? 1 : 0);
   for (let i = 0; i < count; i++) {
     let x, y;
     do {
       x = rand(0, W);
       y = rand(0, H);
     } while (Math.hypot(x - W / 2, y - H / 2) < SAFE_DIST);
+    // Aparta el punto de los asteroides ya colocados (40 intentos máximo:
+    // en niveles largos el tablero se llena y mejor solapar que colgar)
+    for (let k = 0; k < 40
+         && asteroids.some(a => Math.hypot(x - a.x, y - a.y) < 110); k++) {
+      x = rand(0, W);
+      y = rand(0, H);
+    }
     if (i === 0 && hayRapido) {
       asteroids.push(new FastAsteroid(x, y));
+    } else if (fragiles > 0) {
+      fragiles--;
+      asteroids.push(new FragilAsteroid(x, y));
     } else {
       asteroids.push(new Asteroid(x, y, 3));
     }
@@ -1256,6 +1448,7 @@ function initGame() {
   bullets   = [];
   asteroids = [];
   particles = [];
+  vapores   = [];
   powerUps  = [];
   score  = 0;
   lives  = 3;
@@ -1268,6 +1461,7 @@ function nextLevel() {
   level++;
   bullets   = [];
   particles = [];
+  vapores   = [];
   powerUps  = [];
   ship.reset();
   spawnAsteroids(3 + level);
@@ -1308,6 +1502,8 @@ function update(dt) {
     deadTimer -= dt;
     particles.forEach(p => p.update(dt));
     particles = particles.filter(p => !p.dead);
+    vapores.forEach(v => v.update(dt));
+    vapores   = vapores.filter(v => !v.dead);
     asteroids.forEach(a => a.update(dt));
     powerUps.forEach(p => p.update(dt));
     if (deadTimer <= 0) { state = 'playing'; ship.reset(); }
@@ -1323,11 +1519,31 @@ function update(dt) {
   bullets.forEach(b => b.update(dt));
   asteroids.forEach(a => a.update(dt));
   particles.forEach(p => p.update(dt));
+  vapores.forEach(v => v.update(dt));
   powerUps.forEach(p => p.update(dt));
 
   bullets   = bullets.filter(b => !b.dead);
   particles = particles.filter(p => !p.dead);
+  vapores   = vapores.filter(v => !v.dead);
   powerUps  = powerUps.filter(p => !p.dead);
+
+  // Asteroide frágil vs otros asteroides: al rozarse, ambos se hacen añicos
+  const escombros = [];
+  for (const a of asteroids) {
+    if (a.dead || !a.fragil) continue;
+    for (const b of asteroids) {
+      if (b === a || b.dead) continue;
+      if (dist(a, b) < (a.radius + b.radius) * 0.8) {
+        a.dead = true;
+        b.dead = true;
+        explode(a.x, a.y, a.size * 6, '255,180,80');   // fogonazo ámbar del frágil
+        explode(b.x, b.y, b.size * 5, '255,255,255');  // escombros de la víctima
+        escombros.push(...a.split(), ...b.split());
+        break;
+      }
+    }
+  }
+  asteroids = asteroids.filter(a => !a.dead).concat(escombros);
 
   // Bala vs asteroide
   const newAsteroids = [];
@@ -1337,8 +1553,10 @@ function update(dt) {
         b.dead = true;
         a.dead = true;
         score += POINTS[a.size];
-        if (a.fast) score += FAST_BONUS;   // bonus por el asteroide rápido
-        explode(a.x, a.y, a.size * 5, a.fast ? '255,85,85' : '255,255,255');
+        if (a.fast) score += FAST_BONUS;   // bonus por el cometa
+        explode(a.x, a.y, a.size * 5, a.fast ? '225,240,255' : '255,255,255');
+        // El cometa estalla en una nube de vapor
+        if (a.fast) vapores.push(...rafagaVapor(a.x, a.y, 12));
         newAsteroids.push(...a.split());
         // Probabilidad de soltar un power-up (velocidad, escudo o triple, a partes iguales)
         if (Math.random() < DROP_CHANCE)
@@ -1351,6 +1569,7 @@ function update(dt) {
   bullets   = bullets.filter(b => !b.dead);
 
   // Nave vs asteroide
+  const postNave = [];
   if (ship.invincible <= 0) {
     for (const a of asteroids) {
       if (dist(ship, a) < ship.radius + a.radius * 0.82) {
@@ -1368,6 +1587,11 @@ function update(dt) {
           score += POINTS[a.size];
           if (a.fast) score += FAST_BONUS;
           explode(a.x, a.y, a.size * 5, SHIELD_RGB);
+          // El cometa también estalla en vapor contra la burbuja
+          if (a.fast) vapores.push(...rafagaVapor(a.x, a.y, 12));
+          // El frágil se hace añicos incluso contra el escudo: hay que usar
+          // el margen de recuperación para apartarse de sus trozos
+          if (a.fragil) postNave.push(...a.split());
         } else {
           killShip();
         }
@@ -1375,7 +1599,7 @@ function update(dt) {
       }
     }
   }
-  asteroids = asteroids.filter(a => !a.dead);
+  asteroids = asteroids.filter(a => !a.dead).concat(postNave);
 
   // Nave vs power-up
   for (const p of powerUps) {
@@ -1481,6 +1705,7 @@ function draw() {
   ctx.fillRect(0, 0, W, H);
 
   particles.forEach(p => p.draw());
+  vapores.forEach(v => v.draw());
   asteroids.forEach(a => a.draw());
   powerUps.forEach(p => p.draw());
   bullets.forEach(b => b.draw());
