@@ -29,6 +29,143 @@ const dist  = (a, b)   => Math.hypot(a.x - b.x, a.y - b.y);
 const rand  = (min, max) => min + Math.random() * (max - min);
 const randInt = (min, max) => Math.floor(rand(min, max + 1));
 
+// ── Skins (apariencias de la nave) ────────────────────────────────────────────
+// Cada skin define silueta, detalles internos y paleta. `shape` es un polígono
+// cerrado; `details` son polilíneas extra (array de puntos [x, y], u objetos
+// `{ pts, color, fill }` con color y relleno propios); `shapeFill` rellena la
+// silueta; `dash` opcional para trazo discontinuo; `flameX` es el borde trasero
+// donde nace la llama. Efectos exclusivos opt-in: `glow` (resplandor, con
+// boostColor/boostBlur al activar el power-up), `sparkle` (colores RGB de la
+// estela de chispas al propulsar), `wings` (alas desplegables animadas) e
+// `iconShape` (silueta estática alternativa para los iconos de vidas).
+const SKINS = [
+  {
+    name: 'Clásica',
+    color: '#fff',
+    boost: '#4ef',
+    flame: 'rgba(255, 130, 0, 0.85)',
+    flameX: -8,
+    shape: [[20, 0], [-12, -9], [-7, 0], [-12, 9]],
+    details: [],
+  },
+  {
+    name: 'Interceptor',
+    color: '#f4a',
+    boost: '#fff',
+    flame: 'rgba(255, 80, 200, 0.85)',
+    flameX: -9,
+    shape: [[22, 0], [-14, -12], [-9, -3], [-9, 3], [-14, 12]],
+    details: [
+      [[7, -4], [2, 0], [7, 4]],   // cabina en chevron
+    ],
+  },
+  {
+    name: 'Víbora',
+    color: '#5f5',
+    boost: '#ff0',
+    flame: 'rgba(80, 255, 120, 0.85)',
+    flameX: -13,
+    shape: [[24, 0], [-2, -5], [-14, -10], [-10, 0], [-14, 10], [-2, 5]],
+    details: [
+      [[20, 0], [-8, 0]],   // quilla central
+    ],
+  },
+  {
+    name: 'Áurea',
+    color: '#fd4',
+    boost: '#fff',
+    flame: 'rgba(255, 200, 60, 0.85)',
+    flameX: -8,
+    shape: [[18, 0], [10, -7], [-4, -8], [-13, -13], [-9, -3], [-5, 0],
+            [-9, 3], [-13, 13], [-4, 8], [10, 7]],
+    details: [
+      [[4, -7], [4, 7]],   // banda del casco
+    ],
+  },
+  {
+    name: 'Fantasma',
+    color: '#9cf',
+    boost: '#4ef',
+    flame: 'rgba(150, 220, 255, 0.7)',
+    flameX: -10,
+    dash: [4, 4],
+    shape: [[20, 0], [6, -4], [0, -10], [-6, -4], [-14, -9], [-9, 0],
+            [-14, 9], [-6, 4], [0, 10], [6, 4]],
+    details: [],
+  },
+  {
+    name: 'Russ Lightyear',
+    color: '#fff',                          // traje espacial blanco
+    boost: '#f74',                          // destello naranja-rojo de su láser
+    flame: 'rgba(255, 95, 50, 0.85)',
+    flameX: -7,
+    shapeFill: 'rgba(255, 255, 255, 0.08)', // casco con cuerpo translúcido
+    glow: { color: '#a6f', blur: 8, boostColor: '#f74', boostBlur: 14 },
+    sparkle: ['166,110,255', '140,245,70'], // estela violeta y lima al propulsar
+    // Casco redondeado con muesca trasera
+    shape: [[17, 0], [12, -7], [4, -9], [-4, -9], [-8, -6], [-5, 0],
+            [-8, 6], [-4, 9], [4, 9], [12, 7]],
+    // Alas desplegables: giran sobre el pivote al propulsar (0) y se pliegan (fold)
+    wings: {
+      pivot: [-5, -4],
+      fold: 0.9,
+      fill: 'rgba(166, 110, 255, 0.25)',
+      tipsColor: '#a6f',
+      pts: [[-3, -7], [-13, -14], [-18, -16], [-21, -12], [-16, -6], [-9, -4]],
+      tips: [[-19, -15.5], [-20, -12.5]],
+    },
+    details: [
+      // Casco burbuja translúcido con anillo violeta
+      { pts: [[17.5, 0], [15.6, -4.6], [11, -6.5], [6.4, -4.6], [4.5, 0],
+              [6.4, 4.6], [11, 6.5], [15.6, 4.6]],
+        color: '#a6f', fill: 'rgba(170, 220, 255, 0.15)' },
+      // Capucha/collar violeta tras el casco
+      { pts: [[3, -7], [0, -7.5], [0, 7.5], [3, 7]], color: '#a6f' },
+      // Panel de control verde lima del pecho, con botoncitos
+      { pts: [[1, -3], [-3, -3], [-3, 3], [1, 3]],
+        color: '#8f4', fill: 'rgba(140, 245, 70, 0.45)' },
+      { pts: [[-2, -1.5], [-2, -0.5]], color: '#8f4' },
+      { pts: [[-2, 0.5], [-2, 1.5]], color: '#8f4' },
+    ],
+    // Silueta estática con alas abiertas para los iconos de vidas
+    iconShape: [[18, 0], [10, -8], [0, -9], [-15, -15], [-18, -9], [-8, -5],
+                [-6, 0], [-8, 5], [-18, 9], [-15, 15], [0, 9], [10, 8]],
+  },
+];
+
+const SKIN_KEY = 'asteroids-skin';
+let skinIndex      = loadSkinIndex();
+let skinToastTimer = 0;   // aviso en pantalla al cambiar (segundos restantes)
+
+function loadSkinIndex() {
+  try {
+    const n = parseInt(localStorage.getItem(SKIN_KEY), 10);
+    if (n >= 0 && n < SKINS.length) return n;
+  } catch (e) { /* sin almacenamiento disponible */ }
+  return 0;
+}
+
+function saveSkinIndex() {
+  try { localStorage.setItem(SKIN_KEY, String(skinIndex)); } catch (e) {}
+}
+
+function cycleSkin() {
+  skinIndex = (skinIndex + 1) % SKINS.length;
+  saveSkinIndex();
+  skinToastTimer = 1.6;
+}
+
+// Traza una polilínea con los puntos [x, y]; cerrada si forma un polígono.
+// `fill` (opcional) rellena el polígono antes de trazarlo.
+function strokePolyline(pts, closed, fill) {
+  ctx.beginPath();
+  ctx.moveTo(pts[0][0], pts[0][1]);
+  for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+  if (closed) ctx.closePath();
+  if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+  ctx.stroke();
+}
+
 // ── Bullet ────────────────────────────────────────────────────────────────────
 class Bullet {
   constructor(x, y, angle) {
@@ -201,6 +338,7 @@ class Ship {
     this.shieldHits     = 0;
     this.shieldRecovery = 0;
     this.dead           = false;
+    this.wingAngle      = SKINS[skinIndex].wings?.fold ?? 0;   // alas plegadas al aparecer
   }
 
   update(dt) {
@@ -226,6 +364,27 @@ class Ship {
     if (this.thrusting) {
       this.vx += Math.cos(this.angle) * THRUST * dt;
       this.vy += Math.sin(this.angle) * THRUST * dt;
+    }
+
+    // Alas desplegables: se abren al propulsar y se recogen al soltar
+    const skin = SKINS[skinIndex];
+    if (skin.wings) {
+      const target = this.thrusting ? 0 : skin.wings.fold;
+      this.wingAngle += (target - this.wingAngle) * Math.min(1, dt * 6);
+    }
+
+    // Estela de chispas exclusiva (violeta y lima) mientras propulsa
+    if (this.thrusting && skin.sparkle && Math.random() < 0.7) {
+      const p = new Particle(
+        this.x + Math.cos(this.angle) * skin.flameX,
+        this.y + Math.sin(this.angle) * skin.flameX,
+        skin.sparkle[randInt(0, skin.sparkle.length - 1)]);
+      const back = this.angle + Math.PI + rand(-0.5, 0.5);
+      const sp   = rand(25, 90);
+      p.vx = Math.cos(back) * sp + this.vx * 0.5;
+      p.vy = Math.sin(back) * sp + this.vy * 0.5;
+      p.life = p.ttl = rand(0.3, 0.6);
+      particles.push(p);
     }
 
     this.vx *= DRAG;
@@ -258,36 +417,52 @@ class Ship {
     if (this.invincible > 0 && Math.floor(this.invincible * 8) % 2 === 0) return;
 
     const boosted = this.speedTimer > 0;
+    const skin    = SKINS[skinIndex];
+    const base    = boosted ? skin.boost : skin.color;
 
     ctx.save();
     ctx.translate(this.x, this.y);
     ctx.rotate(this.angle);
-    ctx.strokeStyle = boosted ? '#4ef' : '#fff';
+    if (skin.dash) ctx.setLineDash(skin.dash);
+    ctx.strokeStyle = base;
     ctx.lineWidth   = 1.5;
     ctx.lineJoin    = 'round';
 
-    // Silueta clásica: triángulo con muesca trasera
-    ctx.beginPath();
-    ctx.moveTo( 20,  0);   // nariz
-    ctx.lineTo(-12, -9);   // ala izquierda
-    ctx.lineTo( -7,  0);   // muesca trasera
-    ctx.lineTo(-12,  9);   // ala derecha
-    ctx.closePath();
-    ctx.stroke();
+    // Resplandor de las skins que lo definen (con boost cambia a su color real)
+    if (skin.glow) {
+      ctx.shadowColor = boosted && skin.glow.boostColor ? skin.glow.boostColor : skin.glow.color;
+      ctx.shadowBlur  = boosted && skin.glow.boostBlur  ? skin.glow.boostBlur  : skin.glow.blur;
+    }
+
+    // Alas desplegables, detrás del casco
+    if (skin.wings) this.drawWings(skin.wings, base);
+
+    // Silueta según la skin activa (con relleno translúcido si lo define)
+    strokePolyline(skin.shape, true, skin.shapeFill);
+
+    // Detalles internos de la skin (los que definen `color` lo sobreescriben;
+    // los que definen `fill` se cierran y rellenan antes del trazo)
+    for (const d of skin.details) {
+      if (d.color) ctx.strokeStyle = d.color;
+      strokePolyline(d.pts ?? d, !!d.fill, d.fill);
+      if (d.color) ctx.strokeStyle = base;
+    }
 
     // Llama del propulsor (más larga con el power-up activo)
     if (this.thrusting && Math.random() > 0.35) {
+      ctx.setLineDash([]);   // la llama siempre con trazo sólido
       ctx.beginPath();
-      ctx.moveTo(-8, -4);
-      ctx.lineTo(-8 - rand(6, 14) * (boosted ? 1.6 : 1), 0);
-      ctx.lineTo(-8,  4);
-      ctx.strokeStyle = 'rgba(255, 130, 0, 0.85)';
+      ctx.moveTo(skin.flameX, -4);
+      ctx.lineTo(skin.flameX - rand(6, 14) * (boosted ? 1.6 : 1), 0);
+      ctx.lineTo(skin.flameX,  4);
+      ctx.strokeStyle = skin.flame;
       ctx.stroke();
     }
 
     // Burbuja del escudo: anillo verde punteado que late suavemente
     if (this.shieldTimer > 0 && this.shieldHits > 0) {
       const pulso = 0.5 + 0.25 * Math.sin(this.shieldTimer * 9);
+      ctx.shadowBlur = 0;   // el anillo no hereda el resplandor de la skin
       ctx.beginPath();
       ctx.arc(0, 0, 20, 0, Math.PI * 2);
       ctx.setLineDash([5, 4]);
@@ -298,6 +473,27 @@ class Ship {
     }
 
     ctx.restore();
+  }
+
+  // Par de alas desplegables: la inferior es el espejo de la superior; giran
+  // alrededor del pivote según wingAngle (0 = desplegadas, fold = plegadas)
+  drawWings(w, base) {
+    for (const m of [1, -1]) {
+      const a  = this.wingAngle * m;
+      const c  = Math.cos(a), s = Math.sin(a);
+      const cy = w.pivot[1] * m;
+      const xf = p => {
+        const ox = p[0] - w.pivot[0];
+        const oy = (p[1] - w.pivot[1]) * m;
+        return [w.pivot[0] + ox * c - oy * s, cy + ox * s + oy * c];
+      };
+      strokePolyline(w.pts.map(xf), true, w.fill);
+      if (w.tips) {
+        ctx.strokeStyle = w.tipsColor ?? base;
+        strokePolyline(w.tips.map(xf), false);
+        ctx.strokeStyle = base;
+      }
+    }
   }
 }
 
@@ -452,6 +648,10 @@ function killShip() {
 
 // ── Update ────────────────────────────────────────────────────────────────────
 function update(dt) {
+  // Cambiar de skin: disponible en cualquier estado del juego
+  if (pressed('KeyC')) cycleSkin();
+  if (skinToastTimer > 0) skinToastTimer -= dt;
+
   if (state === 'gameover') {
     if (pressed('Space')) initGame();
     particles.forEach(p => p.update(dt));
@@ -553,19 +753,16 @@ function update(dt) {
 
 // ── Draw ──────────────────────────────────────────────────────────────────────
 function drawLifeIcon(x, y) {
+  const skin = SKINS[skinIndex];
   ctx.save();
   ctx.translate(x, y);
   ctx.rotate(-Math.PI / 2);
-  ctx.strokeStyle = '#fff';
-  ctx.lineWidth   = 1.2;
+  ctx.scale(0.45, 0.45);
+  ctx.strokeStyle = skin.color;
+  ctx.lineWidth   = 2.7;   // 1.2 real tras la escala
   ctx.lineJoin    = 'round';
-  ctx.beginPath();
-  ctx.moveTo( 9,  0);
-  ctx.lineTo(-6, -5);
-  ctx.lineTo(-3,  0);
-  ctx.lineTo(-6,  5);
-  ctx.closePath();
-  ctx.stroke();
+  ctx.setLineDash([]);   // el icono siempre con trazo sólido
+  strokePolyline(skin.iconShape ?? skin.shape, true);
   ctx.restore();
 }
 
@@ -601,6 +798,15 @@ function drawHUD() {
 
   for (let i = 0; i < lives; i++)
     drawLifeIcon(W - 16 - i * 22, 18);
+
+  // Aviso temporal al cambiar de skin
+  if (skinToastTimer > 0) {
+    const alpha = Math.min(1, skinToastTimer / 0.4).toFixed(2);   // desvanecido final
+    ctx.fillStyle = `rgba(255,255,255,${alpha})`;
+    ctx.font = '14px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(`SKIN: ${SKINS[skinIndex].name.toUpperCase()}`, W / 2, H - 40);
+  }
 
   // Indicadores de power-ups activos: texto + línea de color que se vacía.
   // Cada barra en su fila para no solaparse: escudo, triple y velocidad.
