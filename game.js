@@ -31,8 +31,9 @@ const randInt = (min, max) => Math.floor(rand(min, max + 1));
 
 // ── Skins (apariencias de la nave) ────────────────────────────────────────────
 // Cada skin define silueta, detalles internos y paleta. `shape` es un polígono
-// cerrado; `details` son polilíneas abiertas extra; `dash` opcional para trazo
-// discontinuo; `flameX` es el borde trasero donde nace la llama del propulsor.
+// cerrado; `details` son polilíneas abiertas extra (array de puntos [x, y], u
+// objetos `{ pts, color }` para darles un color propio); `dash` opcional para
+// trazo discontinuo; `flameX` es el borde trasero donde nace la llama.
 const SKINS = [
   {
     name: 'Clásica',
@@ -87,6 +88,22 @@ const SKINS = [
     shape: [[20, 0], [6, -4], [0, -10], [-6, -4], [-14, -9], [-9, 0],
             [-14, 9], [-6, 4], [0, 10], [6, 4]],
     details: [],
+  },
+  {
+    name: 'Russ Lightyear',
+    color: '#fff',                          // traje espacial blanco
+    boost: '#f74',                          // destello naranja-rojo de su láser
+    flame: 'rgba(255, 95, 50, 0.85)',
+    flameX: -6,
+    // Casco abombado con alas desplegadas hacia atrás, como Buzz al despegar
+    shape: [[18, 0], [10, -8], [0, -9], [-15, -15], [-18, -9], [-8, -5],
+            [-6, 0], [-8, 5], [-18, 9], [-15, 15], [0, 9], [10, 8]],
+    details: [
+      { color: '#a6f', pts: [[11, -5], [8, -6], [8, 6], [11, 5]] },   // capucha/collar
+      { color: '#8f4', pts: [[4, -3], [0, -3], [0, 3], [4, 3]] },     // panel de pecho
+      { color: '#a6f', pts: [[-13, -13], [-16.5, -10]] },             // punta de ala
+      { color: '#a6f', pts: [[-13, 13], [-16.5, 10]] },               // punta de ala
+    ],
   },
 ];
 
@@ -334,20 +351,25 @@ class Ship {
 
     const boosted = this.speedTimer > 0;
     const skin    = SKINS[skinIndex];
+    const base    = boosted ? skin.boost : skin.color;
 
     ctx.save();
     ctx.translate(this.x, this.y);
     ctx.rotate(this.angle);
     if (skin.dash) ctx.setLineDash(skin.dash);
-    ctx.strokeStyle = boosted ? skin.boost : skin.color;
+    ctx.strokeStyle = base;
     ctx.lineWidth   = 1.5;
     ctx.lineJoin    = 'round';
 
     // Silueta según la skin activa
     strokePolyline(skin.shape, true);
 
-    // Detalles internos de la skin
-    for (const d of skin.details) strokePolyline(d, false);
+    // Detalles internos de la skin (los que definen `color` lo sobreescriben)
+    for (const d of skin.details) {
+      if (d.color) ctx.strokeStyle = d.color;
+      strokePolyline(d.pts ?? d, false);
+      if (d.color) ctx.strokeStyle = base;
+    }
 
     // Llama del propulsor (más larga con el power-up activo)
     if (this.thrusting && Math.random() > 0.35) {
