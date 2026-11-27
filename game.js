@@ -29,6 +29,98 @@ const dist  = (a, b)   => Math.hypot(a.x - b.x, a.y - b.y);
 const rand  = (min, max) => min + Math.random() * (max - min);
 const randInt = (min, max) => Math.floor(rand(min, max + 1));
 
+// ── Skins (apariencias de la nave) ────────────────────────────────────────────
+// Cada skin define silueta, detalles internos y paleta. `shape` es un polígono
+// cerrado; `details` son polilíneas abiertas extra; `dash` opcional para trazo
+// discontinuo; `flameX` es el borde trasero donde nace la llama del propulsor.
+const SKINS = [
+  {
+    name: 'Clásica',
+    color: '#fff',
+    boost: '#4ef',
+    flame: 'rgba(255, 130, 0, 0.85)',
+    flameX: -8,
+    shape: [[20, 0], [-12, -9], [-7, 0], [-12, 9]],
+    details: [],
+  },
+  {
+    name: 'Interceptor',
+    color: '#f4a',
+    boost: '#fff',
+    flame: 'rgba(255, 80, 200, 0.85)',
+    flameX: -9,
+    shape: [[22, 0], [-14, -12], [-9, -3], [-9, 3], [-14, 12]],
+    details: [
+      [[7, -4], [2, 0], [7, 4]],   // cabina en chevron
+    ],
+  },
+  {
+    name: 'Víbora',
+    color: '#5f5',
+    boost: '#ff0',
+    flame: 'rgba(80, 255, 120, 0.85)',
+    flameX: -13,
+    shape: [[24, 0], [-2, -5], [-14, -10], [-10, 0], [-14, 10], [-2, 5]],
+    details: [
+      [[20, 0], [-8, 0]],   // quilla central
+    ],
+  },
+  {
+    name: 'Áurea',
+    color: '#fd4',
+    boost: '#fff',
+    flame: 'rgba(255, 200, 60, 0.85)',
+    flameX: -8,
+    shape: [[18, 0], [10, -7], [-4, -8], [-13, -13], [-9, -3], [-5, 0],
+            [-9, 3], [-13, 13], [-4, 8], [10, 7]],
+    details: [
+      [[4, -7], [4, 7]],   // banda del casco
+    ],
+  },
+  {
+    name: 'Fantasma',
+    color: '#9cf',
+    boost: '#4ef',
+    flame: 'rgba(150, 220, 255, 0.7)',
+    flameX: -10,
+    dash: [4, 4],
+    shape: [[20, 0], [6, -4], [0, -10], [-6, -4], [-14, -9], [-9, 0],
+            [-14, 9], [-6, 4], [0, 10], [6, 4]],
+    details: [],
+  },
+];
+
+const SKIN_KEY = 'asteroids-skin';
+let skinIndex      = loadSkinIndex();
+let skinToastTimer = 0;   // aviso en pantalla al cambiar (segundos restantes)
+
+function loadSkinIndex() {
+  try {
+    const n = parseInt(localStorage.getItem(SKIN_KEY), 10);
+    if (n >= 0 && n < SKINS.length) return n;
+  } catch (e) { /* sin almacenamiento disponible */ }
+  return 0;
+}
+
+function saveSkinIndex() {
+  try { localStorage.setItem(SKIN_KEY, String(skinIndex)); } catch (e) {}
+}
+
+function cycleSkin() {
+  skinIndex = (skinIndex + 1) % SKINS.length;
+  saveSkinIndex();
+  skinToastTimer = 1.6;
+}
+
+// Traza una polilínea con los puntos [x, y]; cerrada si forma un polígono
+function strokePolyline(pts, closed) {
+  ctx.beginPath();
+  ctx.moveTo(pts[0][0], pts[0][1]);
+  for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+  if (closed) ctx.closePath();
+  ctx.stroke();
+}
+
 // ── Bullet ────────────────────────────────────────────────────────────────────
 class Bullet {
   constructor(x, y, angle) {
@@ -241,30 +333,30 @@ class Ship {
     if (this.invincible > 0 && Math.floor(this.invincible * 8) % 2 === 0) return;
 
     const boosted = this.speedTimer > 0;
+    const skin    = SKINS[skinIndex];
 
     ctx.save();
     ctx.translate(this.x, this.y);
     ctx.rotate(this.angle);
-    ctx.strokeStyle = boosted ? '#4ef' : '#fff';
+    if (skin.dash) ctx.setLineDash(skin.dash);
+    ctx.strokeStyle = boosted ? skin.boost : skin.color;
     ctx.lineWidth   = 1.5;
     ctx.lineJoin    = 'round';
 
-    // Silueta clásica: triángulo con muesca trasera
-    ctx.beginPath();
-    ctx.moveTo( 20,  0);   // nariz
-    ctx.lineTo(-12, -9);   // ala izquierda
-    ctx.lineTo( -7,  0);   // muesca trasera
-    ctx.lineTo(-12,  9);   // ala derecha
-    ctx.closePath();
-    ctx.stroke();
+    // Silueta según la skin activa
+    strokePolyline(skin.shape, true);
+
+    // Detalles internos de la skin
+    for (const d of skin.details) strokePolyline(d, false);
 
     // Llama del propulsor (más larga con el power-up activo)
     if (this.thrusting && Math.random() > 0.35) {
+      ctx.setLineDash([]);   // la llama siempre con trazo sólido
       ctx.beginPath();
-      ctx.moveTo(-8, -4);
-      ctx.lineTo(-8 - rand(6, 14) * (boosted ? 1.6 : 1), 0);
-      ctx.lineTo(-8,  4);
-      ctx.strokeStyle = 'rgba(255, 130, 0, 0.85)';
+      ctx.moveTo(skin.flameX, -4);
+      ctx.lineTo(skin.flameX - rand(6, 14) * (boosted ? 1.6 : 1), 0);
+      ctx.lineTo(skin.flameX,  4);
+      ctx.strokeStyle = skin.flame;
       ctx.stroke();
     }
 
@@ -415,6 +507,10 @@ function killShip() {
 
 // ── Update ────────────────────────────────────────────────────────────────────
 function update(dt) {
+  // Cambiar de skin: disponible en cualquier estado del juego
+  if (pressed('KeyC')) cycleSkin();
+  if (skinToastTimer > 0) skinToastTimer -= dt;
+
   if (state === 'gameover') {
     if (pressed('Space')) initGame();
     particles.forEach(p => p.update(dt));
@@ -491,19 +587,16 @@ function update(dt) {
 
 // ── Draw ──────────────────────────────────────────────────────────────────────
 function drawLifeIcon(x, y) {
+  const skin = SKINS[skinIndex];
   ctx.save();
   ctx.translate(x, y);
   ctx.rotate(-Math.PI / 2);
-  ctx.strokeStyle = '#fff';
-  ctx.lineWidth   = 1.2;
+  ctx.scale(0.45, 0.45);
+  ctx.strokeStyle = skin.color;
+  ctx.lineWidth   = 2.7;   // 1.2 real tras la escala
   ctx.lineJoin    = 'round';
-  ctx.beginPath();
-  ctx.moveTo( 9,  0);
-  ctx.lineTo(-6, -5);
-  ctx.lineTo(-3,  0);
-  ctx.lineTo(-6,  5);
-  ctx.closePath();
-  ctx.stroke();
+  ctx.setLineDash([]);   // el icono siempre con trazo sólido
+  strokePolyline(skin.shape, true);
   ctx.restore();
 }
 
@@ -519,6 +612,15 @@ function drawHUD() {
 
   for (let i = 0; i < lives; i++)
     drawLifeIcon(W - 16 - i * 22, 18);
+
+  // Aviso temporal al cambiar de skin
+  if (skinToastTimer > 0) {
+    const alpha = Math.min(1, skinToastTimer / 0.4).toFixed(2);   // desvanecido final
+    ctx.fillStyle = `rgba(255,255,255,${alpha})`;
+    ctx.font = '14px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(`SKIN: ${SKINS[skinIndex].name.toUpperCase()}`, W / 2, H - 40);
+  }
 
   // Indicador del power-up de velocidad: texto + línea de color que se vacía
   if (ship.speedTimer > 0) {
