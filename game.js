@@ -174,8 +174,10 @@ class Bullet {
     const SPEED = 520;
     this.vx = Math.cos(angle) * SPEED;
     this.vy = Math.sin(angle) * SPEED;
-    this.ttl  = 1.1;
-    this.radius = 2;
+    this.angle  = angle;                   // orientación del bolt en vuelo
+    this.ttl    = 1.1;
+    this.radius = 2;                       // hitbox intacta: lo visual es mayor
+    this.color  = SKINS[skinIndex].color;  // cada nave dispara su propio color
     this.dead = false;
   }
 
@@ -186,11 +188,47 @@ class Bullet {
     if (this.ttl <= 0) this.dead = true;
   }
 
+  // Bolt de plasma orientado a su trayectoria: halo de color con resplandor,
+  // núcleo blanco y estela que se desvanece hacia atrás
   draw() {
-    ctx.fillStyle = '#fff';
+    const fade = Math.min(1, this.ttl / 0.25);   // desvanecido al agotar su vida
+
+    ctx.save();
+    ctx.translate(this.x, this.y);
+    ctx.rotate(this.angle);
+    ctx.globalAlpha = fade;
+    ctx.lineCap = 'round';
+
+    // Halo exterior de color
+    ctx.shadowColor = this.color;
+    ctx.shadowBlur  = 8;
+    ctx.strokeStyle = this.color;
+    ctx.lineWidth   = 3;
     ctx.beginPath();
-    ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.moveTo(-5, 0);
+    ctx.lineTo(3, 0);
+    ctx.stroke();
+
+    // Estela hacia atrás, más tenue
+    ctx.shadowBlur  = 0;
+    ctx.globalAlpha = fade * 0.4;
+    ctx.strokeStyle = this.color;
+    ctx.lineWidth   = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(-5, 0);
+    ctx.lineTo(-16, 0);
+    ctx.stroke();
+
+    // Núcleo blanco brillante
+    ctx.globalAlpha = fade;
+    ctx.strokeStyle = '#fff';
+    ctx.lineWidth   = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(-2, 0);
+    ctx.lineTo(3, 0);
+    ctx.stroke();
+
+    ctx.restore();
   }
 }
 
@@ -399,6 +437,18 @@ class Ship {
     const NOSE = 21;
     const ox = this.x + Math.cos(this.angle) * NOSE;
     const oy = this.y + Math.sin(this.angle) * NOSE;
+    // Fogonazo del cañón: una ráfaga de chispas breves por pulsación (aunque
+    // el Triple dispare 3 balas), en un cono hacia delante
+    const flashColor = hexToRgbTriplet(SKINS[skinIndex].color);
+    for (let i = 0; i < 5; i++) {
+      const p = new Particle(ox, oy, flashColor);
+      const a = this.angle + rand(-0.5, 0.5);
+      const sp = rand(80, 200);
+      p.vx   = Math.cos(a) * sp;
+      p.vy   = Math.sin(a) * sp;
+      p.life = p.ttl = rand(0.1, 0.2);
+      particles.push(p);
+    }
     // Power-up «Triple»: tres balas en abanico (centro, izquierda y derecha)
     if (this.tripleTimer > 0) {
       const SPREAD = 0.13;   // rad de apertura por lado (~7°)
@@ -498,6 +548,14 @@ class Ship {
 }
 
 // ── Partículas (explosión) ────────────────────────────────────────────────────
+// Convierte un color hex ('#rgb' o '#rrggbb') al formato «R,G,B» que usa Particle
+function hexToRgbTriplet(hex) {
+  let h = hex.slice(1);
+  if (h.length === 3) h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2];
+  const n = parseInt(h, 16);
+  return `${(n >> 16) & 255},${(n >> 8) & 255},${n & 255}`;
+}
+
 class Particle {
   constructor(x, y, color = '255,255,255') {
     this.x  = x;
