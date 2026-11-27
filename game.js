@@ -719,6 +719,10 @@ class Ship {
     this.shieldTimer    = 0;
     this.shieldHits     = 0;
     this.shieldRecovery = 0;
+    this.shieldImpact   = 0;   // segundos restantes del destello del último impacto
+    this.shieldHitAngle = 0;   // ángulo (en mundo) del último impacto contra la burbuja
+    this.arcs  = [];           // arcos eléctricos activos dentro de la burbuja
+    this.cells = [];           // celdas del panal destellando
     this.dead           = false;
     this.wingAngle      = SKINS[skinIndex].wings?.fold ?? 0;   // alas plegadas al aparecer
     this.navPhase       = 0;   // reloj de las luces de navegación
@@ -730,6 +734,15 @@ class Ship {
     if (this.shootCooldown  > 0) this.shootCooldown  -= dt;
     if (this.shieldTimer    > 0) this.shieldTimer    -= dt;
     if (this.shieldRecovery > 0) this.shieldRecovery -= dt;
+    if (this.shieldImpact   > 0) this.shieldImpact   -= dt;
+
+    // Electricidad estática: chispazo ambiental ~1 arco cada 0,3 s con escudo
+    if (this.shieldTimer > 0 && this.shieldHits > 0 && Math.random() < dt / 0.3)
+      this.spawnStatic(1);
+    for (const arc of this.arcs)       arc.ttl -= dt;
+    for (const cell of this.cells)     cell.ttl -= dt;
+    this.arcs  = this.arcs.filter(a => a.ttl > 0);
+    this.cells = this.cells.filter(c => c.ttl > 0);
 
     // Power-up «Speed»: empuje y rotación al doble mientras esté activo
     const boost  = this.speedTimer > 0 ? 2 : 1;
@@ -892,20 +905,144 @@ class Ship {
       }
     }
 
-    // Burbuja del escudo: anillo verde punteado que late suavemente
-    if (this.shieldTimer > 0 && this.shieldHits > 0) {
-      const pulso = 0.5 + 0.25 * Math.sin(this.shieldTimer * 9);
-      ctx.shadowBlur = 0;   // el anillo no hereda el resplandor de la skin
+    ctx.restore();
+
+    // Burbuja del escudo, fuera del rotate(): la esfera no gira con la nave
+    this.drawShield();
+  }
+
+  // Burbuja de energía del escudo, estilo película: esfera translúcida con
+  // rejilla hexagonal a la deriva, borde brillante y destello expansivo en el
+  // punto exacto de cada impacto. Se atenúa según los impactos restantes.
+  drawShield() {
+    if (this.shieldTimer <= 0 || this.shieldHits <= 0) return;
+
+    const golpe  = Math.max(0, this.shieldImpact / SHIELD_IMPACT_TIME); // 1 = recién impactada
+    const entera = this.shieldHits / SHIELD_HITS;                       // integridad restante
+
+    // La burbuja «respira» y se expande un instante al recibir el impacto
+    const R      = SHIELD_R * (1 + 0.04 * Math.sin(animClock * 2.4) + 0.08 * golpe);
+    const cuerpo = 0.16 + 0.2 * entera + 0.55 * golpe;   // opacidad base del tinte
+
+    ctx.save();
+    ctx.translate(this.x, this.y);
+
+    // Cuerpo: gradiente radial, centro transparente y tinte hacia el borde
+    const tinte = ctx.createRadialGradient(0, 0, R * 0.35, 0, 0, R);
+    tinte.addColorStop(0,    `rgba(${SHIELD_RGB}, 0)`);
+    tinte.addColorStop(0.72, `rgba(${SHIELD_RGB}, ${(cuerpo * 0.3).toFixed(3)})`);
+    tinte.addColorStop(1,    `rgba(${SHIELD_RGB}, ${cuerpo.toFixed(3)})`);
+    ctx.beginPath();
+    ctx.arc(0, 0, R, 0, Math.PI * 2);
+    ctx.fillStyle = tinte;
+    ctx.fill();
+
+    // Rejilla hexagonal recortada a la burbuja, con deriva vertical lenta
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(0, 0, R, 0, Math.PI * 2);
+    ctx.clip();
+    ctx.translate(0, (animClock * 5) % (HEX_SIDE * Math.sqrt(3)));
+    ctx.strokeStyle = `rgba(${SHIELD_RGB}, ${(cuerpo * 0.45).toFixed(3)})`;
+    ctx.lineWidth   = 1;
+    drawHexGrid(R);
+    ctx.restore();
+
+    // Electricidad estática: arcos zigzagueantes y celdas del panal
+    // destellando, siempre recortados dentro de la burbuja
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(0, 0, R, 0, Math.PI * 2);
+    ctx.clip();
+
+    for (const cell of this.cells) {
+      const a = cell.ttl / cell.life;
       ctx.beginPath();
-      ctx.arc(0, 0, 20, 0, Math.PI * 2);
-      ctx.setLineDash([5, 4]);
-      ctx.strokeStyle = `rgba(119, 255, 119, ${pulso.toFixed(2)})`;
-      ctx.lineWidth   = 1.5;
+      for (let k = 0; k < 6; k++) {
+        const va = Math.PI / 3 * k;
+        k === 0
+          ? ctx.moveTo(cell.x + Math.cos(va) * HEX_SIDE, cell.y + Math.sin(va) * HEX_SIDE)
+          : ctx.lineTo(cell.x + Math.cos(va) * HEX_SIDE, cell.y + Math.sin(va) * HEX_SIDE);
+      }
+      ctx.closePath();
+      ctx.fillStyle = `rgba(${SHIELD_RGB}, ${(a * 0.3).toFixed(3)})`;
+      ctx.fill();
+    }
+
+    for (const arc of this.arcs) {
+      const a = arc.ttl / arc.life;
+      ctx.beginPath();
+      ctx.moveTo(arc.pts[0][0], arc.pts[0][1]);
+      for (let k = 1; k < arc.pts.length; k++)
+        ctx.lineTo(arc.pts[k][0], arc.pts[k][1]);
+      ctx.strokeStyle = `rgba(235, 250, 255, ${(a * (0.7 + 0.3 * golpe)).toFixed(3)})`;
+      ctx.lineWidth   = 1;
       ctx.stroke();
-      ctx.setLineDash([]);
+      // Chispa brillante en la punta del arco
+      const punta = arc.pts[arc.pts.length - 1];
+      ctx.beginPath();
+      ctx.arc(punta[0], punta[1], 1.4, 0, Math.PI * 2);
+      ctx.fillStyle = `rgba(235, 250, 255, ${(a * 0.9).toFixed(3)})`;
+      ctx.fill();
     }
 
     ctx.restore();
+
+    // Borde: halo exterior + borde nítido; brilla más al impactar
+    ctx.beginPath();
+    ctx.arc(0, 0, R, 0, Math.PI * 2);
+    ctx.strokeStyle = `rgba(200, 240, 255, ${(0.3 + 0.25 * entera + 0.4 * golpe).toFixed(3)})`;
+    ctx.lineWidth   = 1.5;
+    ctx.shadowColor = `rgb(${SHIELD_RGB})`;
+    ctx.shadowBlur  = 8 + 12 * golpe;
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+
+    // Impacto: destello en el punto del choque + anillo que crece y se apaga
+    if (golpe > 0) {
+      const ix = Math.cos(this.shieldHitAngle) * R;
+      const iy = Math.sin(this.shieldHitAngle) * R;
+      const destello = ctx.createRadialGradient(ix, iy, 0, ix, iy, R * 0.8);
+      destello.addColorStop(0,   `rgba(235, 250, 255, ${(0.9 * golpe).toFixed(3)})`);
+      destello.addColorStop(0.4, `rgba(${SHIELD_RGB}, ${(0.55 * golpe).toFixed(3)})`);
+      destello.addColorStop(1,   `rgba(${SHIELD_RGB}, 0)`);
+      ctx.fillStyle = destello;
+      ctx.fillRect(ix - R * 0.8, iy - R * 0.8, R * 1.6, R * 1.6);
+
+      ctx.beginPath();
+      ctx.arc(0, 0, R * (1 + 0.5 * (1 - golpe)), this.shieldHitAngle - 0.9, this.shieldHitAngle + 0.9);
+      ctx.strokeStyle = `rgba(235, 250, 255, ${(0.8 * golpe).toFixed(3)})`;
+      ctx.lineWidth   = 2.5;
+      ctx.stroke();
+    }
+
+    ctx.restore();
+  }
+
+  // Descarga estática: genera arcos eléctricos y celdas del panal que
+  // destellan dentro de la burbuja. Con `ang` fijado se concentran cerca de
+  // ese punto (ráfaga al recibir un impacto).
+  spawnStatic(n = 1, ang = null) {
+    if (this.shieldTimer <= 0 || this.shieldHits <= 0) return;
+    for (let i = 0; i < n; i++)
+      this.arcs.push(makeArc(ang === null ? rand(0, Math.PI * 2) : ang + rand(-0.7, 0.7)));
+
+    // 1–2 celdas del panal se encienden junto a cada descarga
+    const dx = HEX_SIDE * 1.5, dy = HEX_SIDE * Math.sqrt(3);
+    const drift = (animClock * 5) % dy;                 // misma deriva que la rejilla
+    const nG    = Math.ceil(SHIELD_R / dx) + 1;
+    for (let i = 0, nCeldas = randInt(1, 2); i < nCeldas; i++) {
+      for (let intento = 0; intento < 5; intento++) {
+        const col = randInt(-nG, nG), row = randInt(-nG, nG);
+        const x   = col * dx;
+        const y   = row * dy + (col % 2 ? dy / 2 : 0) + drift;
+        if (Math.hypot(x, y) < SHIELD_R - HEX_SIDE) {
+          const life = rand(0.1, 0.25);
+          this.cells.push({ x, y, life, ttl: life });
+          break;
+        }
+      }
+    }
   }
 
   // Par de alas desplegables: la inferior es el espejo de la superior; giran
@@ -941,6 +1078,54 @@ class Ship {
       }
     }
   }
+}
+
+// Rejilla hexagonal («panal») centrada en el origen que cubre un círculo de
+// radio `R`; se llama con la burbuja del escudo ya recortada, así que puede
+// sobresalir sin problema. El trazo lo fija quien la llama.
+const HEX_SIDE = 8;   // lado de cada hexágono en px
+function drawHexGrid(R) {
+  const dx = HEX_SIDE * 1.5;           // separación entre columnas
+  const dy = HEX_SIDE * Math.sqrt(3);  // separación entre filas
+  const n  = Math.ceil(R / dx) + 1;
+  ctx.beginPath();
+  for (let col = -n; col <= n; col++) {
+    const cx = col * dx;
+    for (let row = -n; row <= n; row++) {
+      const cy = row * dy + (col % 2 ? dy / 2 : 0);
+      for (let k = 0; k < 6; k++) {
+        const a = Math.PI / 3 * k;
+        k === 0
+          ? ctx.moveTo(cx + Math.cos(a) * HEX_SIDE, cy + Math.sin(a) * HEX_SIDE)
+          : ctx.lineTo(cx + Math.cos(a) * HEX_SIDE, cy + Math.sin(a) * HEX_SIDE);
+      }
+      ctx.closePath();
+    }
+  }
+  ctx.stroke();
+}
+
+// Trazo de un arco eléctrico: polilínea zigzagueante precalculada que va desde
+// el borde de la burbuja hacia el interior, con desplazamientos perpendiculares
+// aleatorios (más amplios en el tramo central). Se genera una vez al aparecer
+// para que vibre con el alpha, no con la geometría.
+function makeArc(ang) {
+  const pasos = 7;
+  const x0 = Math.cos(ang) * SHIELD_R, y0 = Math.sin(ang) * SHIELD_R;
+  const aF = ang + rand(-0.5, 0.5), rF = rand(4, 11);
+  const x1 = Math.cos(aF) * rF,        y1 = Math.sin(aF) * rF;
+  const pts = [[x0, y0]];
+  for (let k = 1; k < pasos; k++) {
+    const t  = k / pasos;
+    const nx = -(y1 - y0), ny = x1 - x0;
+    const len = Math.hypot(nx, ny) || 1;
+    const d   = rand(-5, 5) * Math.sin(Math.PI * t);   // zigzag, 0 en los extremos
+    pts.push([x0 + (x1 - x0) * t + nx / len * d,
+              y0 + (y1 - y0) * t + ny / len * d]);
+  }
+  pts.push([x1, y1]);
+  const life = rand(0.08, 0.18);
+  return { pts, life, ttl: life };
 }
 
 // ── Partículas (explosión) ────────────────────────────────────────────────────
@@ -987,8 +1172,11 @@ class Particle {
 // ── PowerUp (velocidad x2, escudo y triple disparo) ───────────────────────────
 const BOOST_TIME  = 10;   // duración del efecto de velocidad en segundos
 const TRIPLE_TIME = 10;   // duración del triple disparo en segundos
-const SHIELD_TIME = 10;   // duración del escudo en segundos
-const SHIELD_HITS = 3;    // impactos que resiste el escudo antes de romperse
+const SHIELD_TIME  = 15;  // duración del escudo en segundos
+const SHIELD_HITS  = 3;   // impactos que resiste el escudo antes de romperse
+const SHIELD_RGB   = '70, 170, 255';  // azul eléctrico de la burbuja de energía
+const SHIELD_R     = 20;              // radio de la burbuja en px
+const SHIELD_IMPACT_TIME = 0.35;      // duración del destello en cada impacto
 const DROP_CHANCE = 0.12; // probabilidad de que un asteroide destruido suelte uno
 
 class PowerUp {
@@ -1010,8 +1198,8 @@ class PowerUp {
     // Parpadeo durante sus últimos 2 segundos en pantalla
     if (this.ttl < 2 && Math.floor(this.ttl * 8) % 2 === 0) return;
 
-    // «S» (velocidad) en cian, «E» (escudo) en verde, «T» (triple) en amarillo
-    const color = this.tipo === 'escudo' ? '#7f7'
+    // «S» (velocidad) en cian, «E» (escudo) en azul, «T» (triple) en amarillo
+    const color = this.tipo === 'escudo' ? '#46aaff'
                 : this.tipo === 'triple' ? '#fd4' : '#4ef';
 
     ctx.save();
@@ -1043,6 +1231,7 @@ let ship, bullets, asteroids, particles, powerUps;
 let score, lives, level;
 let state;      // 'playing' | 'dead' | 'gameover'
 let deadTimer;
+let animClock = 0;   // reloj continuo para animaciones (respiración del escudo…)
 
 function spawnAsteroids(count) {
   const SAFE_DIST = 130;
@@ -1102,6 +1291,8 @@ function killShip() {
 
 // ── Update ────────────────────────────────────────────────────────────────────
 function update(dt) {
+  animClock += dt;
+
   // Cambiar de skin: disponible en cualquier estado del juego
   if (pressed('KeyC')) cycleSkin();
   if (skinToastTimer > 0) skinToastTimer -= dt;
@@ -1170,10 +1361,13 @@ function update(dt) {
         if (ship.shieldTimer > 0 && ship.shieldHits > 0) {
           ship.shieldHits--;
           ship.shieldRecovery = 0.8;   // margen para apartarse de los fragmentos
+          ship.shieldImpact   = SHIELD_IMPACT_TIME;   // destello de la burbuja
+          ship.shieldHitAngle = Math.atan2(a.y - ship.y, a.x - ship.x);
+          ship.spawnStatic(3, ship.shieldHitAngle);   // descarga estática del golpe
           a.dead = true;
           score += POINTS[a.size];
           if (a.fast) score += FAST_BONUS;
-          explode(a.x, a.y, a.size * 5, '119,255,119');
+          explode(a.x, a.y, a.size * 5, SHIELD_RGB);
         } else {
           killShip();
         }
@@ -1190,7 +1384,7 @@ function update(dt) {
       if (p.tipo === 'escudo') {
         ship.shieldTimer = SHIELD_TIME;
         ship.shieldHits  = SHIELD_HITS;
-        explode(p.x, p.y, 8, '119,255,119');   // verde
+        explode(p.x, p.y, 8, SHIELD_RGB);   // azul de la burbuja
       } else if (p.tipo === 'triple') {
         ship.tripleTimer = TRIPLE_TIME;
         explode(p.x, p.y, 8, '255,221,68');   // amarillo
@@ -1265,7 +1459,7 @@ function drawHUD() {
   // Indicadores de power-ups activos: texto + línea de color que se vacía.
   // Cada barra en su fila para no solaparse: escudo, triple y velocidad.
   if (ship.shieldTimer > 0 && ship.shieldHits > 0)
-    drawPowerBar(`ESCUDO ${ship.shieldHits}/${SHIELD_HITS}`, ship.shieldTimer, SHIELD_TIME, '#7f7', H - 46);
+    drawPowerBar(`ESCUDO ${ship.shieldHits}/${SHIELD_HITS}`, ship.shieldTimer, SHIELD_TIME, '#46aaff', H - 46);
   if (ship.tripleTimer > 0)
     drawPowerBar('TRIPLE DISPARO', ship.tripleTimer, TRIPLE_TIME, '#fd4', H - 30);
   if (ship.speedTimer > 0)
