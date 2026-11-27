@@ -204,6 +204,193 @@ const FAST_MULT         = 2.5;   // multiplicador de velocidad
 const FAST_BONUS        = 50;    // puntos extra al destruirlo
 const FAST_LEVEL_CHANCE = 0.55;  // probabilidad de uno por nivel
 
+// ── Asteroide realista: horneado del sprite ──────────────────────────────────
+// Cada asteroide «hornea» una sola vez su aspecto completo (volumen, cráteres,
+// regolito, grietas) en un canvas offscreen; en pantalla solo se rota esa
+// imagen. La luz va acoplada al sprite, así que rota con él (estándar arcade).
+
+// Dirección de la luz, compartida por todos los asteroides (arriba-izquierda)
+const LIGHT = { x: -0.62, y: -0.78 };
+
+// Paletas de superficie: regolito gris lunar, condrita marrón rojiza y tipo M
+// metálica azulada. Cada asteroide elige una al azar al crearse.
+const PALETTES = [
+  {
+    light: '#a89f94', mid: '#6e675e', dark: '#262320',
+    rim: 'rgba(232, 224, 212, 0.5)', edge: 'rgba(255, 250, 240, 0.45)',
+    outline: 'rgba(0, 0, 0, 0.8)',
+    speckLight: 'rgba(216, 210, 198, 0.4)', speckDark: 'rgba(12, 10, 8, 0.45)',
+  },
+  {
+    light: '#ad8f74', mid: '#77594a', dark: '#2a1f16',
+    rim: 'rgba(240, 214, 185, 0.5)', edge: 'rgba(255, 235, 210, 0.45)',
+    outline: 'rgba(0, 0, 0, 0.8)',
+    speckLight: 'rgba(228, 198, 165, 0.4)', speckDark: 'rgba(18, 10, 6, 0.45)',
+  },
+  {
+    light: '#97a0ab', mid: '#616a76', dark: '#20242b',
+    rim: 'rgba(220, 230, 245, 0.5)', edge: 'rgba(235, 242, 255, 0.45)',
+    outline: 'rgba(0, 0, 0, 0.8)',
+    speckLight: 'rgba(200, 212, 228, 0.4)', speckDark: 'rgba(8, 10, 14, 0.45)',
+  },
+];
+
+// Traza la silueta como curva cerrada suave: curvas cuadráticas entre los
+// puntos medios de vértices consecutivos, con cada vértice como control.
+function traceSilhouette(g, verts) {
+  const n = verts.length;
+  g.beginPath();
+  g.moveTo((verts[n - 1][0] + verts[0][0]) / 2, (verts[n - 1][1] + verts[0][1]) / 2);
+  for (let i = 0; i < n; i++) {
+    const v = verts[i];
+    const w = verts[(i + 1) % n];
+    g.quadraticCurveTo(v[0], v[1], (v[0] + w[0]) / 2, (v[1] + w[1]) / 2);
+  }
+  g.closePath();
+}
+
+// Radio de la silueta en un ángulo dado (los vértices están equiespaciados en
+// ángulo; interpola linealmente entre los dos más cercanos). Sirve para
+// colocar el detalle interior dentro de la roca, no en círculos fijos.
+function silhouetteRadius(verts, ang) {
+  const n  = verts.length;
+  const t  = (((ang % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2))
+           / (Math.PI * 2) * n;
+  const i0 = Math.floor(t) % n;
+  const i1 = (i0 + 1) % n;
+  const f  = t - Math.floor(t);
+  const r0 = Math.hypot(verts[i0][0], verts[i0][1]);
+  const r1 = Math.hypot(verts[i1][0], verts[i1][1]);
+  return r0 + (r1 - r0) * f;
+}
+
+// Pinta el asteroide completo en un canvas offscreen y lo devuelve. `tint`
+// (opcional) colorea el resultado, p. ej. el rojizo del asteroide rápido.
+function bakeAsteroid(verts, radius, palette, tint = null) {
+  const lado = Math.ceil(radius * 2 + 8);   // margen para el trazo del borde
+  const cv   = document.createElement('canvas');
+  cv.width   = cv.height = lado;
+  const g    = cv.getContext('2d');
+  g.translate(lado / 2, lado / 2);
+  const angLuz = Math.atan2(LIGHT.y, LIGHT.x);
+
+  // Volumen: gradiente radial desplazado hacia la luz — cara iluminada clara
+  // y terminador oscuro en el borde opuesto
+  traceSilhouette(g, verts);
+  const volumen = g.createRadialGradient(
+    LIGHT.x * radius * 0.45, LIGHT.y * radius * 0.45, radius * 0.1,
+    0, 0, radius * 1.3);
+  volumen.addColorStop(0, palette.light);
+  volumen.addColorStop(0.55, palette.mid);
+  volumen.addColorStop(1, palette.dark);
+  g.fillStyle = volumen;
+  g.fill();
+
+  // El detalle de superficie se recorta a la silueta
+  g.save();
+  g.clip();
+
+  // Cráteres: depresión oscurecida, sombra en la pared que mira a la luz y
+  // aro iluminado en el borde del lado de la luz
+  const crateres = Math.max(2, Math.round(radius / 9));
+  for (let i = 0; i < crateres; i++) {
+    const ang = rand(0, Math.PI * 2);
+    const d   = rand(0.1, 0.62) * silhouetteRadius(verts, ang);
+    const cx  = Math.cos(ang) * d;
+    const cy  = Math.sin(ang) * d;
+    const cr  = rand(0.12, 0.3) * radius;
+
+    // Depresión base
+    const hueco = g.createRadialGradient(cx, cy, cr * 0.1, cx, cy, cr);
+    hueco.addColorStop(0, 'rgba(0, 0, 0, 0.5)');
+    hueco.addColorStop(0.75, 'rgba(0, 0, 0, 0.25)');
+    hueco.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    g.fillStyle = hueco;
+    g.beginPath();
+    g.arc(cx, cy, cr, 0, Math.PI * 2);
+    g.fill();
+
+    // Luz rasante: sombra en el lado que mira a la luz, pared iluminada enfrente
+    const sombra = g.createLinearGradient(
+      cx + LIGHT.x * cr, cy + LIGHT.y * cr,
+      cx - LIGHT.x * cr, cy - LIGHT.y * cr);
+    sombra.addColorStop(0, 'rgba(0, 0, 0, 0.42)');
+    sombra.addColorStop(0.5, 'rgba(0, 0, 0, 0)');
+    sombra.addColorStop(1, 'rgba(255, 240, 220, 0.16)');
+    g.fillStyle = sombra;
+    g.beginPath();
+    g.arc(cx, cy, cr, 0, Math.PI * 2);
+    g.fill();
+
+    // Aro del borde: fino y claro del lado de la luz, oscuro enfrente
+    g.lineWidth = Math.max(1, cr * 0.16);
+    g.beginPath();
+    g.arc(cx, cy, cr * 0.96, angLuz - 1.5, angLuz + 1.5);
+    g.strokeStyle = palette.rim;
+    g.stroke();
+    g.beginPath();
+    g.arc(cx, cy, cr * 0.96, angLuz + Math.PI - 1.1, angLuz + Math.PI + 1.1);
+    g.strokeStyle = 'rgba(0, 0, 0, 0.45)';
+    g.stroke();
+  }
+
+  // Regolito: motas y guijarros dispersos (distribución uniforme en área)
+  const motas = Math.round(radius * 1.5);
+  for (let i = 0; i < motas; i++) {
+    const ang = rand(0, Math.PI * 2);
+    const d   = Math.sqrt(Math.random()) * silhouetteRadius(verts, ang) * 0.95;
+    g.beginPath();
+    g.arc(Math.cos(ang) * d, Math.sin(ang) * d, rand(0.4, 1.6), 0, Math.PI * 2);
+    g.fillStyle = Math.random() < 0.5 ? palette.speckLight : palette.speckDark;
+    g.fill();
+  }
+
+  // Grietas: pequeños recorridos aleatorios oscuros
+  g.strokeStyle = 'rgba(0, 0, 0, 0.4)';
+  g.lineWidth   = 1;
+  for (let i = 0, fin = randInt(1, 3); i < fin; i++) {
+    const ang = rand(0, Math.PI * 2);
+    let px  = Math.cos(ang) * rand(0.15, 0.5) * silhouetteRadius(verts, ang);
+    let py  = Math.sin(ang) * rand(0.15, 0.5) * silhouetteRadius(verts, ang);
+    let dir = rand(0, Math.PI * 2);
+    g.beginPath();
+    g.moveTo(px, py);
+    for (let s = 0, segs = randInt(3, 5); s < segs; s++) {
+      dir += rand(-0.9, 0.9);
+      px += Math.cos(dir) * rand(0.1, 0.22) * radius;
+      py += Math.sin(dir) * rand(0.1, 0.22) * radius;
+      g.lineTo(px, py);
+    }
+    g.stroke();
+  }
+
+  g.restore();
+
+  // Borde con degradado a lo largo del eje de luz: arista iluminada en la cara
+  // de la luz y contorno que se funde con el fondo en la cara oculta
+  traceSilhouette(g, verts);
+  const borde = g.createLinearGradient(
+    LIGHT.x * radius, LIGHT.y * radius,
+    -LIGHT.x * radius, -LIGHT.y * radius);
+  borde.addColorStop(0, palette.edge);
+  borde.addColorStop(1, palette.outline);
+  g.strokeStyle = borde;
+  g.lineWidth   = 1.5;
+  g.lineJoin    = 'round';
+  g.stroke();
+
+  // Tinte opcional: colorea solo lo ya dibujado (composite source-atop)
+  if (tint) {
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.globalCompositeOperation = 'source-atop';
+    g.fillStyle = tint;
+    g.fillRect(0, 0, lado, lado);
+    g.globalCompositeOperation = 'source-over';
+  }
+
+  return cv;
+}
+
 class Asteroid {
   constructor(x, y, size = 3) {
     this.x    = x;
@@ -211,7 +398,6 @@ class Asteroid {
     this.size = size;
     this.radius = RADII[size];
     this.dead = false;
-    this.strokeColor = '#fff';   // los rápidos lo cambian a rojo
 
     const angle = rand(0, Math.PI * 2);
     const speed = SPEEDS[size] + rand(-15, 15);
@@ -220,14 +406,39 @@ class Asteroid {
     this.rotSpeed = rand(-1.2, 1.2);
     this.rot = rand(0, Math.PI * 2);
 
-    // Polígono irregular
-    const n = randInt(8, 13);
-    this.verts = [];
+    // Silueta «papa»: suma de ondas (lóbulos amplios + rugosidad fina) con
+    // fases aleatorias propias de cada asteroide, normalizada para que el
+    // saliente máximo sea exactamente el radio de colisión
+    const f1 = rand(0, Math.PI * 2);
+    const f2 = rand(0, Math.PI * 2);
+    const f3 = rand(0, Math.PI * 2);
+    const n  = randInt(14, 18);
+    const brutos = [];
+    let rMax = 0;
     for (let i = 0; i < n; i++) {
       const a = (i / n) * Math.PI * 2;
-      const r = this.radius * rand(0.6, 1.0);
-      this.verts.push([Math.cos(a) * r, Math.sin(a) * r]);
+      const r = 1
+        + 0.13 * Math.sin(a * 2 + f1)   // lóbulo amplio (forma de patata)
+        + 0.08 * Math.sin(a * 3 + f2)   // lóbulo medio
+        + 0.05 * Math.sin(a * 7 + f3)   // rugosidad fina
+        + rand(-0.02, 0.02);            // irregularidad por vértice
+      brutos.push([a, r]);
+      if (r > rMax) rMax = r;
     }
+    this.verts = brutos.map(([a, r]) => {
+      const rr = (r / rMax) * this.radius;
+      return [Math.cos(a) * rr, Math.sin(a) * rr];
+    });
+
+    // Aspecto realista horneado una sola vez a un canvas offscreen
+    this.palette = PALETTES[randInt(0, PALETTES.length - 1)];
+    this.tint    = null;   // el asteroide rápido define el suyo y rehornea
+    this.bake();
+  }
+
+  // Vuelca el aspecto completo del asteroide a this.sprite (canvas offscreen)
+  bake() {
+    this.sprite = bakeAsteroid(this.verts, this.radius, this.palette, this.tint);
   }
 
   update(dt) {
@@ -248,15 +459,7 @@ class Asteroid {
     ctx.save();
     ctx.translate(this.x, this.y);
     ctx.rotate(this.rot);
-    ctx.strokeStyle = this.strokeColor;
-    ctx.lineWidth   = 1.5;
-    ctx.lineJoin    = 'round';
-    ctx.beginPath();
-    ctx.moveTo(this.verts[0][0], this.verts[0][1]);
-    for (let i = 1; i < this.verts.length; i++)
-      ctx.lineTo(this.verts[i][0], this.verts[i][1]);
-    ctx.closePath();
-    ctx.stroke();
+    ctx.drawImage(this.sprite, -this.sprite.width / 2, -this.sprite.height / 2);
     ctx.restore();
   }
 }
@@ -265,8 +468,10 @@ class Asteroid {
 class FastAsteroid extends Asteroid {
   constructor(x, y) {
     super(x, y, 3);
-    this.fast        = true;
-    this.strokeColor = '#f55';
+    this.fast = true;
+    // Tinte rojizo horneado sobre su sprite, para conservar su identidad
+    this.tint = 'rgba(255, 60, 40, 0.28)';
+    this.bake();
     this.vx *= FAST_MULT;
     this.vy *= FAST_MULT;
     this.trail = [];   // historial de posiciones para la cola de cometa
