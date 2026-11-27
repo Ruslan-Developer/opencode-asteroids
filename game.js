@@ -319,7 +319,7 @@ class Particle {
 
 // ── PowerUp (velocidad x2 / triple disparo) ───────────────────────────────────
 const BOOST_TIME  = 10;  // duración del efecto de velocidad en segundos
-const TRIPLE_TIME = 5;   // duración del triple disparo en segundos
+const TRIPLE_TIME = 10;  // duración del triple disparo en segundos
 const DROP_CHANCE = 0.12;  // probabilidad de que suelte un asteroide destruido
 
 class PowerUp {
