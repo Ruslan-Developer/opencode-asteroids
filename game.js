@@ -324,7 +324,7 @@ class Particle {
 
 // ── PowerUp (velocidad x2 y escudo) ───────────────────────────────────────────
 const BOOST_TIME  = 10;   // duración del efecto de velocidad en segundos
-const SHIELD_TIME = 8;    // duración del escudo en segundos
+const SHIELD_TIME = 10;   // duración del escudo en segundos
 const SHIELD_HITS = 3;    // impactos que resiste el escudo antes de romperse
 const DROP_CHANCE = 0.12; // probabilidad de que un asteroide destruido suelte uno
 
