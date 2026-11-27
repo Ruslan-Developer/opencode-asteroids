@@ -34,29 +34,76 @@ const randInt = (min, max) => Math.floor(rand(min, max + 1));
 // cerrado; `details` son polilíneas extra (array de puntos [x, y], u objetos
 // `{ pts, color, fill }` con color y relleno propios); `shapeFill` rellena la
 // silueta; `dash` opcional para trazo discontinuo; `flameX` es el borde trasero
-// donde nace la llama. Efectos exclusivos opt-in: `glow` (resplandor, con
+// donde nace la llama. Los rellenos (`shapeFill` y `fill`) admiten color plano
+// (string) o un degradado lineal `{ x0, y0, x1, y1, stops }` en coordenadas
+// locales de la nave. Efectos exclusivos opt-in: `glow` (resplandor, con
 // boostColor/boostBlur al activar el power-up), `sparkle` (colores RGB de la
-// estela de chispas al propulsar), `wings` (alas desplegables animadas) e
-// `iconShape` (silueta estática alternativa para los iconos de vidas).
+// estela de chispas al propulsar), `wings` (alas desplegables animadas, con
+// `navLights` opcionales de luz roja/verde en la punta), `flameCore`/`flameFade`
+// (llama de reactor con degradado en vez del trazo clásico), `rcs` (vapor de
+// los propulsores de control al rotar) e `iconShape` (silueta estática
+// alternativa para los iconos de vidas).
 const SKINS = [
   {
     name: 'Clásica',
     color: '#fff',
     boost: '#4ef',
     flame: 'rgba(255, 130, 0, 0.85)',
-    flameX: -8,
-    shape: [[20, 0], [-12, -9], [-7, 0], [-12, 9]],
-    details: [],
+    flameCore: 'rgba(215, 245, 255, 0.95)',   // blanco-azul en la tobera (llama con degradado)
+    flameX: -10.5,
+    // Morro afilado, pequeñas aletas traseras y muesca para alojar la tobera
+    shape: [[22, 0], [6, -5], [-9, -10], [-12, -6], [-7, -3], [-7, 3], [-12, 6], [-9, 10], [6, 5]],
+    // Casco metálico: degradado con luz en el lomo y vientre en sombra
+    shapeFill: { x0: 0, y0: -10, x1: 0, y1: 10,
+                 stops: [[0, 'rgba(215, 230, 245, 0.30)'],
+                         [0.5, 'rgba(130, 150, 175, 0.13)'],
+                         [1, 'rgba(10, 20, 35, 0.38)']] },
+    details: [
+      // Cabina: cristal cian translúcido con reflejo
+      { pts: [[17, 0], [13.5, -2.6], [10, -2], [10, 2], [13.5, 2.6]],
+        color: '#bfe9ff', fill: 'rgba(140, 210, 255, 0.30)' },
+      { pts: [[15.5, -1], [12, -1.7]], color: 'rgba(255, 255, 255, 0.75)' },
+      // Tobera: trapecio oscuro con aro gris, encajado en la muesca trasera
+      { pts: [[-7, -2], [-10.5, -3.8], [-10.5, 3.8], [-7, 2]],
+        color: '#8a94a6', fill: '#1d232e' },
+      // Líneas de panel y quilla central hasta la tobera
+      { pts: [[4, -5.5], [4, 5.5]], color: 'rgba(255, 255, 255, 0.16)' },
+      { pts: [[-3, -7.8], [-3, 7.8]], color: 'rgba(255, 255, 255, 0.12)' },
+      { pts: [[9.5, 0], [-7, 0]], color: 'rgba(255, 255, 255, 0.12)' },
+      // Volumen: luz en el lomo superior y sombra en el vientre
+      { pts: [[21, -0.6], [6, -4.5], [-8.6, -9.4]], color: 'rgba(255, 255, 255, 0.45)' },
+      { pts: [[21, 0.6], [6, 4.5], [-8.6, 9.4]], color: 'rgba(0, 0, 0, 0.4)' },
+    ],
   },
   {
     name: 'Interceptor',
     color: '#f4a',
     boost: '#fff',
     flame: 'rgba(255, 80, 200, 0.85)',
-    flameX: -9,
-    shape: [[22, 0], [-14, -12], [-9, -3], [-9, 3], [-14, 12]],
+    flameCore: 'rgba(255, 225, 242, 0.95)',   // blanco-rosa en la tobera
+    flameFade: 'rgba(255, 80, 200, 0)',
+    flameX: -12.5,
+    // Dardo con bordes cóncavos y botalones gemelos; muesca para la tobera
+    shape: [[22, 0], [10, -3.5], [-14, -12], [-9, -3], [-9, 3], [-14, 12], [10, 3.5]],
+    // Metal rosa: luz en el lomo, vientre oscuro
+    shapeFill: { x0: 0, y0: -12, x1: 0, y1: 12,
+                 stops: [[0, 'rgba(255, 170, 220, 0.30)'],
+                         [0.5, 'rgba(200, 90, 160, 0.13)'],
+                         [1, 'rgba(60, 10, 40, 0.40)']] },
     details: [
-      [[7, -4], [2, 0], [7, 4]],   // cabina en chevron
+      // Cabina: cristal frío con reflejo
+      { pts: [[16, 0], [12.5, -2.4], [9.5, -1.6], [9.5, 1.6], [12.5, 2.4]],
+        color: '#aee6ff', fill: 'rgba(140, 210, 255, 0.28)' },
+      { pts: [[14.5, -0.8], [11.5, -1.3]], color: 'rgba(255, 255, 255, 0.7)' },
+      // Tobera entre los botalones, encajada en la muesca
+      { pts: [[-9.5, -1.6], [-12.5, -2.4], [-12.5, 2.4], [-9.5, 1.6]],
+        color: '#8a94a6', fill: '#1d232e' },
+      // Líneas de panel
+      { pts: [[4, -4.2], [4, 4.2]], color: 'rgba(255, 255, 255, 0.15)' },
+      { pts: [[-2, -6.2], [-2, 6.2]], color: 'rgba(255, 255, 255, 0.12)' },
+      // Volumen: luz en el lomo superior y sombra en el vientre
+      { pts: [[21, -0.5], [10, -3.1], [-13, -11.3]], color: 'rgba(255, 255, 255, 0.45)' },
+      { pts: [[21, 0.5], [10, 3.1], [-13, 11.3]], color: 'rgba(0, 0, 0, 0.4)' },
     ],
   },
   {
@@ -64,10 +111,31 @@ const SKINS = [
     color: '#5f5',
     boost: '#ff0',
     flame: 'rgba(80, 255, 120, 0.85)',
-    flameX: -13,
+    flameCore: 'rgba(225, 255, 225, 0.95)',   // blanco-verdoso en la tobera
+    flameFade: 'rgba(60, 255, 120, 0)',
+    flameX: -13.5,
     shape: [[24, 0], [-2, -5], [-14, -10], [-10, 0], [-14, 10], [-2, 5]],
+    // Metal verde serpiente: luz en el lomo, vientre oscuro
+    shapeFill: { x0: 0, y0: -10, x1: 0, y1: 10,
+                 stops: [[0, 'rgba(170, 255, 170, 0.28)'],
+                         [0.5, 'rgba(70, 190, 90, 0.12)'],
+                         [1, 'rgba(5, 45, 15, 0.42)']] },
     details: [
-      [[20, 0], [-8, 0]],   // quilla central
+      // Quilla central hasta la tobera
+      [[20, 0], [-10.5, 0]],
+      // Cabina alargada de víbora: cristal verde pálido con reflejo
+      { pts: [[17, 0], [14, -1.3], [9, -2.2], [9, 2.2], [14, 1.3]],
+        color: '#c9ffc9', fill: 'rgba(160, 255, 160, 0.22)' },
+      { pts: [[15.5, -0.6], [11, -1.5]], color: 'rgba(255, 255, 255, 0.7)' },
+      // Tobera encajada en la V de las aletas
+      { pts: [[-10.8, -0.7], [-13.5, -3], [-13.5, 3], [-10.8, 0.7]],
+        color: '#8a94a6', fill: '#1d232e' },
+      // Líneas de panel
+      { pts: [[2, -4.1], [2, 4.1]], color: 'rgba(255, 255, 255, 0.15)' },
+      { pts: [[-5, -6.1], [-5, 6.1]], color: 'rgba(255, 255, 255, 0.12)' },
+      // Volumen: luz en el lomo superior y sombra en el vientre
+      { pts: [[23, -0.4], [-2, -4.6], [-13.2, -9.5]], color: 'rgba(255, 255, 255, 0.45)' },
+      { pts: [[23, 0.4], [-2, 4.6], [-13.2, 9.5]], color: 'rgba(0, 0, 0, 0.4)' },
     ],
   },
   {
@@ -75,11 +143,31 @@ const SKINS = [
     color: '#fd4',
     boost: '#fff',
     flame: 'rgba(255, 200, 60, 0.85)',
-    flameX: -8,
+    flameCore: 'rgba(255, 246, 205, 0.95)',   // blanco-dorado en la tobera
+    flameFade: 'rgba(255, 190, 40, 0)',
+    flameX: -8.5,
     shape: [[18, 0], [10, -7], [-4, -8], [-13, -13], [-9, -3], [-5, 0],
             [-9, 3], [-13, 13], [-4, 8], [10, 7]],
+    // Oro viejo: brillo en el lomo, bronce oscuro en el vientre
+    shapeFill: { x0: 0, y0: -13, x1: 0, y1: 13,
+                 stops: [[0, 'rgba(255, 235, 150, 0.32)'],
+                         [0.5, 'rgba(220, 170, 50, 0.12)'],
+                         [1, 'rgba(80, 50, 5, 0.42)']] },
     details: [
-      [[4, -7], [4, 7]],   // banda del casco
+      // Cabina: cristal ámbar con reflejo
+      { pts: [[14, 0], [11.5, -2.4], [9, -2.8], [9, 2.8], [11.5, 2.4]],
+        color: '#ffe9a8', fill: 'rgba(255, 215, 130, 0.25)' },
+      { pts: [[12.8, -1], [10, -1.6]], color: 'rgba(255, 255, 255, 0.7)' },
+      // Tobera encajada en la muesca de la cola
+      { pts: [[-5.5, -1], [-8.5, -2.2], [-8.5, 2.2], [-5.5, 1]],
+        color: '#8a94a6', fill: '#1d232e' },
+      // Banda del casco y líneas de panel
+      [[4, -7], [4, 7]],
+      { pts: [[9, -6], [9, 6]], color: 'rgba(255, 255, 255, 0.15)' },
+      { pts: [[-1, -7.5], [-1, 7.5]], color: 'rgba(255, 255, 255, 0.12)' },
+      // Volumen: luz en el lomo superior y sombra en el vientre
+      { pts: [[17.2, -0.5], [10, -6.5], [-4, -7.6], [-12.2, -12.4]], color: 'rgba(255, 255, 255, 0.45)' },
+      { pts: [[17.2, 0.5], [10, 6.5], [-4, 7.6], [-12.2, 12.4]], color: 'rgba(0, 0, 0, 0.4)' },
     ],
   },
   {
@@ -87,19 +175,40 @@ const SKINS = [
     color: '#9cf',
     boost: '#4ef',
     flame: 'rgba(150, 220, 255, 0.7)',
+    flameCore: 'rgba(235, 250, 255, 0.9)',   // blanco espectral en la tobera
+    flameFade: 'rgba(120, 200, 255, 0)',
     flameX: -10,
     dash: [4, 4],
     shape: [[20, 0], [6, -4], [0, -10], [-6, -4], [-14, -9], [-9, 0],
             [-14, 9], [-6, 4], [0, 10], [6, 4]],
-    details: [],
+    // Cuerpo espectral: azul translúcido que se intensifica hacia el vientre
+    shapeFill: { x0: 0, y0: -10, x1: 0, y1: 10,
+                 stops: [[0, 'rgba(160, 220, 255, 0.20)'],
+                         [0.5, 'rgba(100, 180, 255, 0.08)'],
+                         [1, 'rgba(40, 90, 180, 0.14)']] },
+    details: [
+      // Cabina: brillo espectral
+      { pts: [[13.5, 0], [11, -1.6], [8, -2.2], [8, 2.2], [11, 1.6]],
+        color: '#dff4ff', fill: 'rgba(190, 235, 255, 0.30)' },
+      // Vapor interior: líneas tenues que se disipan hacia la cola
+      { pts: [[8, -3], [-6, -1]], color: 'rgba(180, 230, 255, 0.25)' },
+      { pts: [[8, 3], [-6, 1]], color: 'rgba(180, 230, 255, 0.2)' },
+    ],
   },
   {
     name: 'Russ Lightyear',
     color: '#fff',                          // traje espacial blanco
     boost: '#f74',                          // destello naranja-rojo de su láser
     flame: 'rgba(255, 95, 50, 0.85)',
-    flameX: -7,
-    shapeFill: 'rgba(255, 255, 255, 0.08)', // casco con cuerpo translúcido
+    flameCore: 'rgba(255, 225, 185, 0.95)', // blanco cálido en la tobera
+    flameFade: 'rgba(255, 95, 50, 0)',
+    flameX: -7.5,
+    rcs: true,                              // vapor de propulsores al rotar
+    // Traje con volumen: luz solar arriba, sombra azulada abajo
+    shapeFill: { x0: 0, y0: -9, x1: 0, y1: 9,
+                 stops: [[0, 'rgba(255, 255, 255, 0.24)'],
+                         [0.5, 'rgba(210, 220, 240, 0.10)'],
+                         [1, 'rgba(90, 110, 150, 0.25)']] },
     glow: { color: '#a6f', blur: 8, boostColor: '#f74', boostBlur: 14 },
     sparkle: ['166,110,255', '140,245,70'], // estela violeta y lima al propulsar
     // Casco redondeado con muesca trasera
@@ -113,12 +222,20 @@ const SKINS = [
       tipsColor: '#a6f',
       pts: [[-3, -7], [-13, -14], [-18, -16], [-21, -12], [-16, -6], [-9, -4]],
       tips: [[-19, -15.5], [-20, -12.5]],
+      // Luces de navegación en la punta: rojo babor / verde estribor
+      navLights: { rojo: '#f55', verde: '#5f5', pos: [-19.5, -14], size: 1.5 },
     },
     details: [
       // Casco burbuja translúcido con anillo violeta
       { pts: [[17.5, 0], [15.6, -4.6], [11, -6.5], [6.4, -4.6], [4.5, 0],
               [6.4, 4.6], [11, 6.5], [15.6, 4.6]],
         color: '#a6f', fill: 'rgba(170, 220, 255, 0.15)' },
+      // Visera dorada en la parte frontal de la burbuja
+      { pts: [[15.6, -4.6], [17.5, 0], [15.6, 4.6], [14.2, 3.2], [13.6, 0], [14.2, -3.2]],
+        color: '#e8c560', fill: 'rgba(232, 197, 96, 0.35)' },
+      // Reflejos del cristal: arco superior y destello en la visera
+      { pts: [[9.5, -5.4], [7, -4.2]], color: 'rgba(255, 255, 255, 0.6)' },
+      { pts: [[15.8, -2.6], [14.6, -3.6]], color: 'rgba(255, 255, 255, 0.85)' },
       // Capucha/collar violeta tras el casco
       { pts: [[3, -7], [0, -7.5], [0, 7.5], [3, 7]], color: '#a6f' },
       // Panel de control verde lima del pecho, con botoncitos
@@ -126,6 +243,17 @@ const SKINS = [
         color: '#8f4', fill: 'rgba(140, 245, 70, 0.45)' },
       { pts: [[-2, -1.5], [-2, -0.5]], color: '#8f4' },
       { pts: [[-2, 0.5], [-2, 1.5]], color: '#8f4' },
+      // Mangueras de soporte vital: del cuello al panel del pecho
+      { pts: [[2.4, -6.6], [3.4, -4.6], [1.2, -3.1]], color: '#c8cfe0' },
+      { pts: [[2.4, 6.6], [3.4, 4.6], [1.2, 3.1]], color: '#c8cfe0' },
+      // Juntas articuladas de los hombros
+      { pts: [[2, -8.3], [2, -6.9]], color: '#c8cfe0' },
+      { pts: [[-1, -8.3], [-1, -6.9]], color: '#c8cfe0' },
+      { pts: [[2, 6.9], [2, 8.3]], color: '#c8cfe0' },
+      { pts: [[-1, 6.9], [-1, 8.3]], color: '#c8cfe0' },
+      // Tobera encajada en la muesca trasera del traje
+      { pts: [[-5.5, -0.8], [-7.5, -1.8], [-7.5, 1.8], [-5.5, 0.8]],
+        color: '#8a94a6', fill: '#1d232e' },
     ],
     // Silueta estática con alas abiertas para los iconos de vidas
     iconShape: [[18, 0], [10, -8], [0, -9], [-15, -15], [-18, -9], [-8, -5],
@@ -155,14 +283,25 @@ function cycleSkin() {
   skinToastTimer = 1.6;
 }
 
+// Resuelve un relleno: color plano (string) o degradado lineal definido por
+// `{ x0, y0, x1, y1, stops }` en coordenadas locales de la nave. Cualquier otro
+// valor (p. ej. una función) se devuelve tal cual y se ignora como relleno.
+function resolveFill(fill) {
+  if (!fill || typeof fill !== 'object' || !fill.stops) return fill;
+  const grad = ctx.createLinearGradient(fill.x0, fill.y0, fill.x1, fill.y1);
+  for (const [pos, color] of fill.stops) grad.addColorStop(pos, color);
+  return grad;
+}
+
 // Traza una polilínea con los puntos [x, y]; cerrada si forma un polígono.
-// `fill` (opcional) rellena el polígono antes de trazarlo.
+// `fill` (opcional) rellena el polígono antes de trazarlo (color o degradado).
 function strokePolyline(pts, closed, fill) {
   ctx.beginPath();
   ctx.moveTo(pts[0][0], pts[0][1]);
   for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
   if (closed) ctx.closePath();
-  if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+  const f = resolveFill(fill);
+  if (f) { ctx.fillStyle = f; ctx.fill(); }
   ctx.stroke();
 }
 
@@ -582,6 +721,7 @@ class Ship {
     this.shieldRecovery = 0;
     this.dead           = false;
     this.wingAngle      = SKINS[skinIndex].wings?.fold ?? 0;   // alas plegadas al aparecer
+    this.navPhase       = 0;   // reloj de las luces de navegación
   }
 
   update(dt) {
@@ -599,6 +739,7 @@ class Ship {
     this.speedTimer = Math.max(0, this.speedTimer - dt);
     // Power-up «Triple»: tres balas en abanico mientras esté activo
     this.tripleTimer = Math.max(0, this.tripleTimer - dt);
+    this.navPhase += dt;
 
     if (keys['ArrowLeft'])  this.angle -= ROT * dt;
     if (keys['ArrowRight']) this.angle += ROT * dt;
@@ -627,6 +768,23 @@ class Ship {
       p.vx = Math.cos(back) * sp + this.vx * 0.5;
       p.vy = Math.sin(back) * sp + this.vy * 0.5;
       p.life = p.ttl = rand(0.3, 0.6);
+      particles.push(p);
+    }
+
+    // Vapor de los propulsores RCS al rotar: bocanada blanca desde el costado
+    // hacia el que gira el morro (skins que definen `rcs`)
+    if (skin.rcs && (keys['ArrowLeft'] || keys['ArrowRight']) && Math.random() < 0.6) {
+      const lado = keys['ArrowLeft'] ? -1 : 1;
+      const ca   = Math.cos(this.angle), sa = Math.sin(this.angle);
+      const p    = new Particle(
+        this.x + (-2) * ca - (8 * lado) * sa,
+        this.y + (-2) * sa + (8 * lado) * ca,
+        '225, 240, 255');
+      const fuera = this.angle + lado * Math.PI / 2 + rand(-0.3, 0.3);
+      const sp    = rand(25, 60);
+      p.vx = Math.cos(fuera) * sp + this.vx * 0.5;
+      p.vy = Math.sin(fuera) * sp + this.vy * 0.5;
+      p.life = p.ttl = rand(0.2, 0.4);
       particles.push(p);
     }
 
@@ -696,22 +854,42 @@ class Ship {
     strokePolyline(skin.shape, true, skin.shapeFill);
 
     // Detalles internos de la skin (los que definen `color` lo sobreescriben;
-    // los que definen `fill` se cierran y rellenan antes del trazo)
+    // los que definen `fill` se cierran y rellenan antes del trazo). Ojo: para
+    // detalles que son arrays simples, `d.fill` es `Array.prototype.fill`, así
+    // que solo se pasa como relleno en los detalles-objeto.
     for (const d of skin.details) {
       if (d.color) ctx.strokeStyle = d.color;
-      strokePolyline(d.pts ?? d, !!d.fill, d.fill);
+      strokePolyline(d.pts ?? d, !!d.fill, d.pts ? d.fill : undefined);
       if (d.color) ctx.strokeStyle = base;
     }
 
     // Llama del propulsor (más larga con el power-up activo)
     if (this.thrusting && Math.random() > 0.35) {
       ctx.setLineDash([]);   // la llama siempre con trazo sólido
-      ctx.beginPath();
-      ctx.moveTo(skin.flameX, -4);
-      ctx.lineTo(skin.flameX - rand(6, 14) * (boosted ? 1.6 : 1), 0);
-      ctx.lineTo(skin.flameX,  4);
-      ctx.strokeStyle = skin.flame;
-      ctx.stroke();
+      if (skin.flameCore) {
+        // Llama de reactor con degradado: blanco-azul en la tobera y naranja
+        // que se desvanece en la punta (solo skins que definen `flameCore`)
+        const len  = rand(9, 16) * (boosted ? 1.6 : 1);
+        const half = boosted ? 4.5 : 3.5;
+        const grad = ctx.createLinearGradient(skin.flameX, 0, skin.flameX - len, 0);
+        grad.addColorStop(0, skin.flameCore);
+        grad.addColorStop(0.55, skin.flame);
+        grad.addColorStop(1, skin.flameFade ?? 'rgba(255, 80, 20, 0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.moveTo(skin.flameX, -half);
+        ctx.lineTo(skin.flameX - len, 0);
+        ctx.lineTo(skin.flameX, half);
+        ctx.closePath();
+        ctx.fill();
+      } else {
+        ctx.beginPath();
+        ctx.moveTo(skin.flameX, -4);
+        ctx.lineTo(skin.flameX - rand(6, 14) * (boosted ? 1.6 : 1), 0);
+        ctx.lineTo(skin.flameX,  4);
+        ctx.strokeStyle = skin.flame;
+        ctx.stroke();
+      }
     }
 
     // Burbuja del escudo: anillo verde punteado que late suavemente
@@ -747,6 +925,19 @@ class Ship {
         ctx.strokeStyle = w.tipsColor ?? base;
         strokePolyline(w.tips.map(xf), false);
         ctx.strokeStyle = base;
+      }
+      // Luz de navegación en la punta: roja a babor y verde a estribor,
+      // parpadeando alternadas como en las aeronaves reales
+      if (w.navLights) {
+        const fase = Math.floor(this.navPhase * 1.5) % 2 === 0;
+        if (m === 1 ? fase : !fase) {
+          const [lx, ly] = xf(w.navLights.pos);
+          ctx.fillStyle = m === 1 ? w.navLights.rojo : w.navLights.verde;
+          ctx.beginPath();
+          ctx.arc(lx, ly, w.navLights.size ?? 1.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = base;
+        }
       }
     }
   }
