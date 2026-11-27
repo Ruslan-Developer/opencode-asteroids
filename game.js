@@ -196,6 +196,7 @@ class Ship {
     this.invincible     = 3;
     this.shootCooldown  = 0;
     this.speedTimer     = 0;
+    this.tripleTimer    = 0;
     this.shieldTimer    = 0;
     this.shieldHits     = 0;
     this.shieldRecovery = 0;
@@ -215,6 +216,8 @@ class Ship {
     const THRUST = 260 * boost;   // px/s²
     const DRAG   = 0.987;
     this.speedTimer = Math.max(0, this.speedTimer - dt);
+    // Power-up «Triple»: tres balas en abanico mientras esté activo
+    this.tripleTimer = Math.max(0, this.tripleTimer - dt);
 
     if (keys['ArrowLeft'])  this.angle -= ROT * dt;
     if (keys['ArrowRight']) this.angle += ROT * dt;
@@ -237,6 +240,15 @@ class Ship {
     const NOSE = 21;
     const ox = this.x + Math.cos(this.angle) * NOSE;
     const oy = this.y + Math.sin(this.angle) * NOSE;
+    // Power-up «Triple»: tres balas en abanico (centro, izquierda y derecha)
+    if (this.tripleTimer > 0) {
+      const SPREAD = 0.13;   // rad de apertura por lado (~7°)
+      return [
+        new Bullet(ox, oy, this.angle - SPREAD),
+        new Bullet(ox, oy, this.angle),
+        new Bullet(ox, oy, this.angle + SPREAD),
+      ];
+    }
     return [new Bullet(ox, oy, this.angle)];
   }
 
@@ -322,8 +334,9 @@ class Particle {
   }
 }
 
-// ── PowerUp (velocidad x2 y escudo) ───────────────────────────────────────────
+// ── PowerUp (velocidad x2, escudo y triple disparo) ───────────────────────────
 const BOOST_TIME  = 10;   // duración del efecto de velocidad en segundos
+const TRIPLE_TIME = 10;   // duración del triple disparo en segundos
 const SHIELD_TIME = 10;   // duración del escudo en segundos
 const SHIELD_HITS = 3;    // impactos que resiste el escudo antes de romperse
 const DROP_CHANCE = 0.12; // probabilidad de que un asteroide destruido suelte uno
@@ -332,7 +345,7 @@ class PowerUp {
   constructor(x, y, tipo = 'velocidad') {
     this.x      = x;
     this.y      = y;
-    this.tipo   = tipo;   // 'velocidad' | 'escudo'
+    this.tipo   = tipo;   // 'velocidad' | 'escudo' | 'triple'
     this.radius = 10;
     this.ttl    = 10;  // segundos en pantalla antes de desaparecer
     this.dead   = false;
@@ -347,7 +360,9 @@ class PowerUp {
     // Parpadeo durante sus últimos 2 segundos en pantalla
     if (this.ttl < 2 && Math.floor(this.ttl * 8) % 2 === 0) return;
 
-    const color = this.tipo === 'escudo' ? '#7f7' : '#4ef';
+    // «S» (velocidad) en cian, «E» (escudo) en verde, «T» (triple) en amarillo
+    const color = this.tipo === 'escudo' ? '#7f7'
+                : this.tipo === 'triple' ? '#fd4' : '#4ef';
 
     ctx.save();
     ctx.translate(this.x, this.y);
@@ -355,7 +370,7 @@ class PowerUp {
     ctx.lineWidth   = 1.5;
     ctx.lineJoin    = 'round';
 
-    // Rombo con la letra del tipo dentro («S» o «E»)
+    // Rombo con la letra del tipo dentro («S», «E» o «T»)
     ctx.beginPath();
     ctx.moveTo( 0, -this.radius);
     ctx.lineTo( this.radius, 0);
@@ -368,7 +383,7 @@ class PowerUp {
     ctx.font        = 'bold 11px monospace';
     ctx.textAlign   = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(this.tipo === 'escudo' ? 'E' : 'S', 0, 1);
+    ctx.fillText(this.tipo === 'escudo' ? 'E' : this.tipo === 'triple' ? 'T' : 'S', 0, 1);
     ctx.restore();
   }
 }
@@ -480,9 +495,10 @@ function update(dt) {
         if (a.fast) score += FAST_BONUS;   // bonus por el asteroide rápido
         explode(a.x, a.y, a.size * 5, a.fast ? '255,85,85' : '255,255,255');
         newAsteroids.push(...a.split());
-        // Probabilidad de soltar un power-up (velocidad o escudo, al azar)
+        // Probabilidad de soltar un power-up (velocidad, escudo o triple, a partes iguales)
         if (Math.random() < DROP_CHANCE)
-          powerUps.push(new PowerUp(a.x, a.y, Math.random() < 0.5 ? 'escudo' : 'velocidad'));
+          powerUps.push(new PowerUp(a.x, a.y,
+            ['velocidad', 'escudo', 'triple'][randInt(0, 2)]));
       }
     }
   }
@@ -520,10 +536,13 @@ function update(dt) {
       if (p.tipo === 'escudo') {
         ship.shieldTimer = SHIELD_TIME;
         ship.shieldHits  = SHIELD_HITS;
-        explode(p.x, p.y, 8, '119,255,119');
+        explode(p.x, p.y, 8, '119,255,119');   // verde
+      } else if (p.tipo === 'triple') {
+        ship.tripleTimer = TRIPLE_TIME;
+        explode(p.x, p.y, 8, '255,221,68');   // amarillo
       } else {
         ship.speedTimer = BOOST_TIME;
-        explode(p.x, p.y, 8, '68,238,255');
+        explode(p.x, p.y, 8, '68,238,255');   // cian
       }
     }
   }
@@ -550,6 +569,26 @@ function drawLifeIcon(x, y) {
   ctx.restore();
 }
 
+// Barra de power-up activo: etiqueta con segundos restantes + línea que se vacía
+function drawPowerBar(label, timer, maxTime, color, y) {
+  const ratio   = timer / maxTime;
+  // Parpadeo durante el último segundo
+  const apagada = timer < 1 && Math.floor(timer * 8) % 2 === 0;
+
+  ctx.fillStyle = color;
+  ctx.textAlign = 'left';
+  ctx.fillText(`${label}  ${timer.toFixed(1)}s`, 14, y);
+
+  if (!apagada) {
+    ctx.strokeStyle = color;
+    ctx.lineWidth   = 5;
+    ctx.beginPath();
+    ctx.moveTo(14, y + 6);
+    ctx.lineTo(14 + 140 * ratio, y + 6);
+    ctx.stroke();
+  }
+}
+
 function drawHUD() {
   ctx.fillStyle = '#fff';
   ctx.font = '15px monospace';
@@ -563,44 +602,14 @@ function drawHUD() {
   for (let i = 0; i < lives; i++)
     drawLifeIcon(W - 16 - i * 22, 18);
 
-  // Indicador del escudo: impactos restantes + línea de color que se vacía
-  if (ship.shieldTimer > 0 && ship.shieldHits > 0) {
-    const ratio   = ship.shieldTimer / SHIELD_TIME;
-    const apagada = ship.shieldTimer < 1 && Math.floor(ship.shieldTimer * 8) % 2 === 0;
-
-    ctx.fillStyle = '#7f7';
-    ctx.textAlign = 'left';
-    ctx.fillText(`ESCUDO ${ship.shieldHits}/${SHIELD_HITS}  ${ship.shieldTimer.toFixed(1)}s`, 14, H - 30);
-
-    if (!apagada) {
-      ctx.strokeStyle = '#7f7';
-      ctx.lineWidth   = 5;
-      ctx.beginPath();
-      ctx.moveTo(14, H - 24);
-      ctx.lineTo(14 + 140 * ratio, H - 24);
-      ctx.stroke();
-    }
-  }
-
-  // Indicador del power-up de velocidad: texto + línea de color que se vacía
-  if (ship.speedTimer > 0) {
-    const ratio    = ship.speedTimer / BOOST_TIME;
-    // Parpadeo durante el último segundo
-    const apagada  = ship.speedTimer < 1 && Math.floor(ship.speedTimer * 8) % 2 === 0;
-
-    ctx.fillStyle = '#4ef';
-    ctx.textAlign = 'left';
-    ctx.fillText(`VELOCIDAD x2  ${ship.speedTimer.toFixed(1)}s`, 14, H - 14);
-
-    if (!apagada) {
-      ctx.strokeStyle = '#4ef';
-      ctx.lineWidth   = 5;
-      ctx.beginPath();
-      ctx.moveTo(14, H - 8);
-      ctx.lineTo(14 + 140 * ratio, H - 8);
-      ctx.stroke();
-    }
-  }
+  // Indicadores de power-ups activos: texto + línea de color que se vacía.
+  // Cada barra en su fila para no solaparse: escudo, triple y velocidad.
+  if (ship.shieldTimer > 0 && ship.shieldHits > 0)
+    drawPowerBar(`ESCUDO ${ship.shieldHits}/${SHIELD_HITS}`, ship.shieldTimer, SHIELD_TIME, '#7f7', H - 46);
+  if (ship.tripleTimer > 0)
+    drawPowerBar('TRIPLE DISPARO', ship.tripleTimer, TRIPLE_TIME, '#fd4', H - 30);
+  if (ship.speedTimer > 0)
+    drawPowerBar('VELOCIDAD x2', ship.speedTimer, BOOST_TIME, '#4ef', H - 14);
 }
 
 function drawOverlay(title, sub) {
