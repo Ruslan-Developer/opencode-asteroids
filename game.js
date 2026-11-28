@@ -904,6 +904,9 @@ class Ship {
     this.dead           = false;
     this.wingAngle      = SKINS[skinIndex].wings?.fold ?? 0;   // alas plegadas al aparecer
     this.navPhase       = 0;   // reloj de las luces de navegación
+    this.warpScale      = 1;   // encogido dentro del portal del fin de nivel
+    this.warpAlpha      = 1;   // desvanecido dentro del portal del fin de nivel
+    this.warpFlame      = 1;   // multiplicador de la llama durante el salto
   }
 
   update(dt) {
@@ -1019,6 +1022,8 @@ class Ship {
     if (this.dead) return;
     // Parpadeo durante invencibilidad de reaparición
     if (this.invincible > 0 && Math.floor(this.invincible * 8) % 2 === 0) return;
+    // Del todo absorbida por el portal: nada que dibujar
+    if (this.warpAlpha <= 0) return;
 
     const boosted = this.speedTimer > 0;
     const skin    = SKINS[skinIndex];
@@ -1027,6 +1032,9 @@ class Ship {
     ctx.save();
     ctx.translate(this.x, this.y);
     ctx.rotate(this.angle);
+    // Fundido/encogido del salto: la nave se disuelve dentro de la bola de luz
+    ctx.scale(this.warpScale, this.warpScale);
+    ctx.globalAlpha = this.warpAlpha;
     if (skin.dash) ctx.setLineDash(skin.dash);
     ctx.strokeStyle = base;
     ctx.lineWidth   = 1.5;
@@ -1060,8 +1068,8 @@ class Ship {
       if (skin.flameCore) {
         // Llama de reactor con degradado: blanco-azul en la tobera y naranja
         // que se desvanece en la punta (solo skins que definen `flameCore`)
-        const len  = rand(9, 16) * (boosted ? 1.6 : 1);
-        const half = boosted ? 4.5 : 3.5;
+        const len  = rand(9, 16) * (boosted ? 1.6 : 1) * this.warpFlame;
+        const half = (boosted ? 4.5 : 3.5) * Math.min(1.5, this.warpFlame);
         const grad = ctx.createLinearGradient(skin.flameX, 0, skin.flameX - len, 0);
         grad.addColorStop(0, skin.flameCore);
         grad.addColorStop(0.55, skin.flame);
@@ -1076,7 +1084,7 @@ class Ship {
       } else {
         ctx.beginPath();
         ctx.moveTo(skin.flameX, -4);
-        ctx.lineTo(skin.flameX - rand(6, 14) * (boosted ? 1.6 : 1), 0);
+        ctx.lineTo(skin.flameX - rand(6, 14) * (boosted ? 1.6 : 1) * this.warpFlame, 0);
         ctx.lineTo(skin.flameX,  4);
         ctx.strokeStyle = skin.flame;
         ctx.stroke();
@@ -1085,8 +1093,14 @@ class Ship {
 
     ctx.restore();
 
-    // Burbuja del escudo, fuera del rotate(): la esfera no gira con la nave
-    this.drawShield();
+    // Burbuja del escudo, fuera del rotate(): la esfera no gira con la nave.
+    // Durante la desintegración del salto se desvanece con el mismo alfa
+    // que la nave, para que no quede sólida mientras el casco se disuelve.
+    if (this.warpScale >= 1) {
+      ctx.globalAlpha = Math.min(1, this.warpAlpha);
+      this.drawShield();
+      ctx.globalAlpha = 1;
+    }
   }
 
   // Burbuja de energía del escudo, estilo película: esfera translúcida con
@@ -1407,8 +1421,16 @@ class PowerUp {
 // ── Estado del juego ──────────────────────────────────────────────────────────
 let ship, bullets, asteroids, particles, vapores, powerUps;
 let score, lives, level;
-let state;      // 'playing' | 'dead' | 'gameover'
+let state;      // 'playing' | 'dead' | 'warp' | 'gameover'
 let deadTimer;
+let warpTimer = 0;      // cronómetro de la secuencia de salto (0 → 8 s)
+let warpRayos = null;   // rayos del destello final (oleadas fijadas al colapsar)
+let warpPx = 0;         // punto de fuga: centro del portal, junto al borde
+let warpPy = 0;
+let warpV1 = 0;         // velocidad de crucero de la travesía (sin frenada)
+let warpShake = 0;      // temblor de cámara durante el salto (px de vaivén)
+let anuncioNivel = 0;   // cronómetro del anuncio de nivel (0 = apagado)
+const ANUNCIO_DUR = 3.5;   // duración del anuncio de nivel (s)
 let animClock = 0;   // reloj continuo para animaciones (respiración del escudo…)
 
 function spawnAsteroids(count) {
@@ -1454,6 +1476,7 @@ function initGame() {
   lives  = 3;
   level  = 1;
   state  = 'playing';
+  anuncioNivel = 0.0001;   // estampa «NIVEL 1» al arrancar la partida
   spawnAsteroids(4);
 }
 
@@ -1465,6 +1488,7 @@ function nextLevel() {
   powerUps  = [];
   ship.reset();
   spawnAsteroids(3 + level);
+  anuncioNivel = 0.0001;   // estampa el anuncio del nuevo nivel
 }
 
 function explode(x, y, count = 8, color = '255,255,255') {
@@ -1483,6 +1507,144 @@ function killShip() {
   }
 }
 
+// ── Salto hiperespacial (final de nivel) ─────────────────────────────────────
+// Al destruirse el último asteroide, la nave enciende el motor y vuela hasta
+// un portal que se abre junto al borde, en la línea de su morro: el brillo
+// nace antes de que la nave llegue y desaparece dentro justo cuando la luz
+// alcanza su máximo. Secuencia de ~8 s en 4 fases: ignición (0–1,2),
+// aceleración (1,2–3,6), portal (3,6–6,4) y salto (6,4–8).
+const WARP_VEL_MAX  = 430;  // techo de velocidad de la travesía (escapes lejanos)
+const WARP_RESIDUAL = 45;   // suelo de crucero: la travesía nunca va más lenta
+const WARP_APERTURA = 0.5;  // el brillo del portal nace antes de cerrar la aceleración
+const WARP_MARGEN   = 56;   // distancia del portal al borde: bola casi al ras
+const WARP_RMAX     = 80;   // radio máximo de la bola de luz
+const WARP_IGN      = 1.2;  // fin de la ignición: el reactor queda cargado
+const WARP_ACEL     = 3.6;  // fin de la aceleración: la nave va a su velocidad pico
+const WARP_PORTAL   = 6.4;  // el portal llega a su máximo y la nave desaparece
+const WARP_SALTO    = 8.0;  // fin del destello → arranca el nivel siguiente
+
+// Arranca la secuencia de salto: limpia la pantalla de balas y power-ups y
+// quita la invencibilidad para que la nave no parpadee durante la salida
+function iniciarWarp() {
+  state = 'warp';
+  warpTimer = 0;
+  warpRayos = null;
+  warpShake = 0;
+  ship.invincible = 0;
+  bullets  = [];
+  powerUps = [];
+}
+
+// Oleada de rayos del destello final: ángulo, radio de nacimiento y longitud
+// aleatorios para cada rayo. `t0` es el instante (en fracción de la fase de
+// salto) en que la oleada empieza a estirarse.
+function oleadaRayos(n, lenMin, lenMax, t0) {
+  const rayos = [];
+  for (let i = 0; i < n; i++)
+    rayos.push({ ang: rand(0, Math.PI * 2), r0: rand(16, 60),
+                 len: rand(lenMin, lenMax), t0 });
+  return rayos;
+}
+
+// Chispa de carga de la ignición: nace cerca de la tobera y es absorbida
+// justo al llegar a ella (su vida dura exactamente el trayecto)
+function chispaCarga() {
+  const skin = SKINS[skinIndex];
+  const fx = ship.x + Math.cos(ship.angle) * skin.flameX;
+  const fy = ship.y + Math.sin(ship.angle) * skin.flameX;
+  const a  = rand(0, Math.PI * 2);
+  const d  = rand(26, 70);
+  const p  = new Particle(fx + Math.cos(a) * d, fy + Math.sin(a) * d,
+                          Math.random() < 0.5 ? '255,200,90' : '235,245,255');
+  const sp = rand(90, 170);
+  p.vx   = -Math.cos(a) * sp;
+  p.vy   = -Math.sin(a) * sp;
+  p.life = p.ttl = d / sp;
+  particles.push(p);
+}
+
+// Plan de vuelo: proyecta la línea del morro hasta un punto junto al borde
+// (ahí se abre el portal) y calibra la velocidad de la travesía para
+// recorrer justo esa distancia entre el inicio de la aceleración y la
+// llegada al portal: la nave acelera en la fase 2 y entra al portal en
+// crucero constante, sin frenar nunca
+function planearTravesia() {
+  const ca = Math.cos(ship.angle), sa = Math.sin(ship.angle);
+  let tx = Infinity, ty = Infinity;
+  if (ca >  1e-4) tx = (W - WARP_MARGEN - ship.x) / ca;
+  if (ca < -1e-4) tx = (WARP_MARGEN - ship.x) / ca;
+  if (sa >  1e-4) ty = (H - WARP_MARGEN - ship.y) / sa;
+  if (sa < -1e-4) ty = (WARP_MARGEN - ship.y) / sa;
+  const D = Math.max(60, Math.min(tx, ty));
+  warpPx = ship.x + ca * D;
+  warpPy = ship.y + sa * D;
+
+  // Perfil de velocidad por fases: v = V1·p² en la aceleración y crucero
+  // constante V1 en la fase del portal. Integrado, eso recorre V1·T2/3 en
+  // la fase 2 y V1·T3 en la 3: despejamos V1 para cubrir justo D
+  const T2 = WARP_ACEL - WARP_IGN;
+  const T3 = WARP_PORTAL - WARP_ACEL;
+  warpV1 = Math.max(WARP_RESIDUAL,
+           Math.min(WARP_VEL_MAX, D / (T2 / 3 + T3)));
+}
+
+// Estrella estirada del efecto «hyperdrive»: nace en cualquier punto de la
+// pantalla y cruza hacia atrás a toda velocidad, dibujando un rayo de luz
+// (reutiliza Particle, que traza una línea orientada a su velocidad)
+function estrellaHiper() {
+  const p = new Particle(
+    rand(0, W), rand(0, H),
+    Math.random() < 0.25 ? hexToRgbTriplet(SKINS[skinIndex].color) : '235,245,255');
+  const back = ship.angle + Math.PI + rand(-0.15, 0.15);
+  const sp   = rand(340, 680);
+  p.vx   = Math.cos(back) * sp;
+  p.vy   = Math.sin(back) * sp;
+  p.life = p.ttl = rand(0.25, 0.5);
+  particles.push(p);
+}
+
+// Partícula absorbida por el portal: nace en el borde de la bola (que está
+// fija en el punto de fuga) y cae en espiral hacia su centro (velocidad
+// radial hacia dentro + tangencial)
+function particulaPortal() {
+  const a  = rand(0, Math.PI * 2);
+  const d  = rand(50, 110);
+  const p  = new Particle(warpPx + Math.cos(a) * d,
+                          warpPy + Math.sin(a) * d, '235,245,255');
+  const sp = rand(150, 260);
+  const sw = rand(50, 110) * (Math.random() < 0.5 ? 1 : -1);
+  p.vx   = -Math.cos(a) * sp + Math.cos(a + Math.PI / 2) * sw;
+  p.vy   = -Math.sin(a) * sp + Math.sin(a + Math.PI / 2) * sw;
+  p.life = p.ttl = rand(0.25, 0.45);
+  particles.push(p);
+}
+
+// Fragmento del casco en la desintegración: nace sobre un punto de la
+// silueta de la nave (girado con su rumbo) y sale despedido en espiral
+// hacia el centro del portal, llevándose el color de la skin como si
+// fuera la energía del casco
+function desintegrarNave() {
+  const skin = SKINS[skinIndex];
+  const [ox, oy] = skin.shape[randInt(0, skin.shape.length - 1)];
+  const ang = ship.angle;
+  const ca  = Math.cos(ang), sa = Math.sin(ang);
+  const px  = ship.x + ox * ca - oy * sa + rand(-2, 2);
+  const py  = ship.y + ox * sa + oy * ca + rand(-2, 2);
+
+  const color = Math.random() < 0.6 ? hexToRgbTriplet(skin.color) : '235,245,255';
+  const p     = new Particle(px, py, color);
+
+  // Hacia el centro del portal con giro en espiral
+  const hacia = Math.atan2(warpPy - py, warpPx - px);
+  const sp    = rand(140, 260);
+  const sw    = rand(40, 90) * (Math.random() < 0.5 ? 1 : -1);
+  p.vx   = Math.cos(hacia) * sp + Math.cos(hacia + Math.PI / 2) * sw;
+  p.vy   = Math.sin(hacia) * sp + Math.sin(hacia + Math.PI / 2) * sw;
+  p.life = p.ttl = Math.min(0.7, Math.max(0.2,
+           Math.hypot(warpPx - px, warpPy - py) / sp));
+  particles.push(p);
+}
+
 // ── Update ────────────────────────────────────────────────────────────────────
 function update(dt) {
   animClock += dt;
@@ -1490,6 +1652,13 @@ function update(dt) {
   // Cambiar de skin: disponible en cualquier estado del juego
   if (pressed('KeyC')) cycleSkin();
   if (skinToastTimer > 0) skinToastTimer -= dt;
+
+  // Anuncio de nivel: cronómetro vivo en cualquier estado (nace al empezar
+  // un nivel y no debe congelarse aunque la nave muera justo después)
+  if (anuncioNivel > 0) {
+    anuncioNivel += dt;
+    if (anuncioNivel >= ANUNCIO_DUR) anuncioNivel = 0;
+  }
 
   if (state === 'gameover') {
     if (pressed('Space')) initGame();
@@ -1507,6 +1676,123 @@ function update(dt) {
     asteroids.forEach(a => a.update(dt));
     powerUps.forEach(p => p.update(dt));
     if (deadTimer <= 0) { state = 'playing'; ship.reset(); }
+    return;
+  }
+
+  if (state === 'warp') {
+    const antes = warpTimer;
+    warpTimer += dt;
+    pressed('Space');   // consume la pulsación: no debe disparar al llegar
+
+    if (warpTimer <= WARP_IGN) {
+      // Fase 1 (ignición): el reactor despierta con calma y la nave apenas
+      // se mueve — frena la deriva que traía del juego
+      ship.thrusting = true;
+      // Las alas se despliegan, como al propulsar de verdad
+      if (SKINS[skinIndex].wings)
+        ship.wingAngle += (0 - ship.wingAngle) * Math.min(1, dt * 6);
+      const freno = Math.max(0, 1 - 3 * dt);
+      ship.vx *= freno;
+      ship.vy *= freno;
+
+      // Llama creciendo despacio, de chispa a reactor pleno
+      ship.warpFlame = 0.4 + 0.6 * warpTimer / WARP_IGN;
+
+      // Chispas de carga: el reactor absorbe energía hacia la tobera
+      if (Math.random() < dt * 30) chispaCarga();
+      warpShake = 0;
+    } else if (warpTimer <= WARP_ACEL) {
+      // Fase 2 (aceleración): la nave se dispara hacia el portal siguiendo
+      // la travesía planeada — velocidad analítica que crece hasta su pico
+      ship.thrusting = true;
+      const p = (warpTimer - WARP_IGN) / (WARP_ACEL - WARP_IGN);
+
+      // Primer frame de la fase: fija el plan de vuelo. La deriva de la
+      // ignición ya se asentó, así que el punto de fuga sale exacto
+      if (antes <= WARP_IGN) planearTravesia();
+
+      const v = warpV1 * p * p;
+      ship.vx = Math.cos(ship.angle) * v;
+      ship.vy = Math.sin(ship.angle) * v;
+
+      // Llama a máxima potencia
+      ship.warpFlame = 1 + 0.6 * p;
+
+      // Estrellas estiradas cruzando hacia atrás, cada vez más rápidas
+      if (Math.random() < dt * (14 + 60 * p)) estrellaHiper();
+
+      // El temblor de cámara crece con la velocidad
+      warpShake = 2.5 * p;
+    } else if (warpTimer <= WARP_PORTAL) {
+      // Fase 3 (portal): la nave navega directa hacia la luz que crece
+      // delante, todavía viva (nunca se frena del todo) y oscilando
+      ship.thrusting = true;
+      const p = (warpTimer - WARP_ACEL) / (WARP_PORTAL - WARP_ACEL);
+
+      // Travesía: crucero constante, sin frenada — la nave se planta en el
+      // centro del portal justo al final de la fase y a toda velocidad
+      const v = warpV1;
+      ship.vx = Math.cos(ship.angle) * v;
+      ship.vy = Math.sin(ship.angle) * v;
+
+      // Oscilación suave dentro de la luz, como flotando en la gravedad
+      // del portal
+      ship.x += Math.cos(animClock * 2.4) * 20 * dt;
+      ship.y += Math.sin(animClock * 1.9) * 16 * dt;
+
+      // Desintegración: la nave no se encoge — mantiene su tamaño, vibra
+      // con un parpadeo de transportador y su casco se evapora en un
+      // torrente de fragmentos que el portal traga en espiral. El alfa
+      // llega a cero justo cuando la luz alcanza su máximo (y su centro)
+      const a = Math.max(0, (p - 0.55) / 0.45);
+      ship.warpScale = 1;
+      ship.warpAlpha = (1 - a) * (0.78 + 0.22 * Math.sin(animClock * 42));
+      // Torrente de fragmentos del casco, cada vez más denso
+      if (Math.random() < dt * (80 + 160 * a)) desintegrarNave();
+      // Partículas ambientales absorbidas en espiral hacia el portal
+      if (Math.random() < dt * (10 + 50 * a)) particulaPortal();
+      warpShake = 1.5;
+    } else {
+      // Fase 4 (salto): la nave ya no está, solo queda el destello
+      ship.thrusting = false;
+      ship.warpScale = 0;
+      ship.warpAlpha = 0;
+      const q = (warpTimer - WARP_PORTAL) / (WARP_SALTO - WARP_PORTAL);
+      warpShake = 5 * (1 - q);   // pico de temblor al colapsar y decae
+
+      if (antes < WARP_PORTAL) {
+        // Primer frame del colapso: primera oleada y ráfaga en el portal
+        warpRayos = oleadaRayos(26, 120, 430, 0);
+        explode(warpPx, warpPy, 18, '235,245,255');
+      } else if (antes < WARP_PORTAL + (WARP_SALTO - WARP_PORTAL) / 2) {
+        // Mitad de la fase: segunda oleada de rayos, más largos y veloces
+        warpRayos.push(...oleadaRayos(20, 40, 560, 0.5));
+      }
+    }
+
+    // Avance sin wrap: cruza el borde de verdad, pero sin perderse del todo —
+    // se frena en el margen para que el portal quede siempre bien visible
+    ship.x = Math.max(40, Math.min(W - 40, ship.x + ship.vx * dt));
+    ship.y = Math.max(40, Math.min(H - 40, ship.y + ship.vy * dt));
+
+    // Los power-ups activos se consumen durante el salto
+    ship.shieldTimer = Math.max(0, ship.shieldTimer - dt);
+    ship.tripleTimer = Math.max(0, ship.tripleTimer - dt);
+    ship.speedTimer  = Math.max(0, ship.speedTimer - dt);
+
+    // Las partículas siguen vivas: estelas de estrellas y espiral del portal
+    particles.forEach(p => p.update(dt));
+    particles = particles.filter(p => !p.dead);
+    vapores.forEach(v => v.update(dt));
+    vapores   = vapores.filter(v => !v.dead);
+
+    // Fin de la secuencia: emerge de otro portal en el nivel siguiente
+    if (warpTimer >= WARP_SALTO) {
+      warpRayos = null;
+      warpShake = 0;
+      nextLevel();
+      state = 'playing';
+    }
     return;
   }
 
@@ -1619,8 +1905,10 @@ function update(dt) {
     }
   }
 
-  // Nivel completado
-  if (asteroids.length === 0) nextLevel();
+  // Nivel completado: la nave enciende el motor y salta al espacio-tiempo
+  // (solo con la nave viva: si muere y el último asteroide estalla en el
+  // mismo frame, manda la secuencia de muerte)
+  if (asteroids.length === 0 && state === 'playing') iniciarWarp();
 }
 
 // ── Draw ──────────────────────────────────────────────────────────────────────
@@ -1700,9 +1988,157 @@ function drawOverlay(title, sub) {
   ctx.fillText(sub, W / 2, H / 2 + 22);
 }
 
+// Anuncio de nivel estilo arcade de lucha: el texto entra gigante y se
+// estampa en el centro, aguanta con una respiración sutil y se disipa
+// creciendo. Se dibuja letra a letra para que el espaciado entre ellas
+// converja al estamparse (el clásico «ROUND 1»).
+function drawAnuncioNivel() {
+  if (anuncioNivel <= 0) return;
+  const t = anuncioNivel;
+
+  // Fases: estampado (0–0,7), sostén (0,7–2,8) y expulsión (2,8–3,5)
+  const ESTAMPA = 0.7, SOSTEN = 2.8;
+  let escala, separa, alfa = 1;   // separa = px extra entre letras
+  if (t < ESTAMPA) {
+    const p = 1 - Math.pow(1 - t / ESTAMPA, 4);   // frenada fuerte (ease-out)
+    escala = 7 - 6 * p;
+    separa = 46 * (1 - p);
+  } else if (t < SOSTEN) {
+    escala = 1 + 0.012 * Math.sin((t - ESTAMPA) * 7);
+    separa = 0;
+  } else {
+    const p = (t - SOSTEN) / (ANUNCIO_DUR - SOSTEN);
+    escala = 1 + 0.18 * p;
+    alfa   = 1 - p;
+  }
+
+  const txt = `NIVEL ${level}`;
+  ctx.save();
+  ctx.translate(W / 2, H / 2 - 30);
+  ctx.scale(escala, escala);
+  ctx.globalAlpha = alfa;
+  ctx.font        = 'italic bold 54px monospace';
+  ctx.textAlign   = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.lineJoin    = 'round';
+
+  // Ancho total con el espaciado actual, para centrar el bloque
+  let ancho = 0;
+  for (const c of txt) ancho += ctx.measureText(c).width + separa;
+  ancho -= separa;
+
+  // Contorno marrón oscuro grueso + relleno dorado: el look «ROUND» de SF
+  const oro = ctx.createLinearGradient(0, -26, 0, 20);
+  oro.addColorStop(0,    '#fff3a8');
+  oro.addColorStop(0.45, '#ffe95c');
+  oro.addColorStop(0.75, '#ffb424');
+  oro.addColorStop(1,    '#ff8d1c');
+  ctx.strokeStyle = '#5a1e00';
+  ctx.lineWidth   = 7;
+  ctx.fillStyle   = oro;
+
+  let x = -ancho / 2;
+  for (const c of txt) {
+    ctx.strokeText(c, x, 0);
+    ctx.fillText(c, x, 0);
+    x += ctx.measureText(c).width + separa;
+  }
+  ctx.restore();
+}
+
+// Secuencia de salto: el portal se abre junto al borde (fases 2–3) y la nave
+// vuela hasta desaparecer dentro; al alcanzar la luz su máximo, destello con
+// rayos de estrellas estiradas (fase 4). Se dibuja por encima de todo.
+function drawWarp() {
+  if (state !== 'warp') return;
+
+  // Portal: nace un brillo antes de que cierre la aceleración y crece hasta
+  // su máximo justo cuando la nave, que vuela hacia él, desaparece
+  if (warpTimer > WARP_ACEL - WARP_APERTURA && warpTimer <= WARP_PORTAL) {
+    const t0 = WARP_ACEL - WARP_APERTURA;
+    const g  = Math.min(1, (warpTimer - t0) / (WARP_PORTAL - t0));
+    const R  = WARP_RMAX * (1 - Math.pow(1 - g, 3)) * (1 + 0.07 * Math.sin(animClock * 7));
+
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+
+    // Bola de luz: núcleo blanco, halo cian que se disipa en el borde
+    const grad = ctx.createRadialGradient(warpPx, warpPy, 0, warpPx, warpPy, R);
+    grad.addColorStop(0,    `rgba(255, 255, 255, ${(0.9 * Math.min(1, g * 4)).toFixed(3)})`);
+    grad.addColorStop(0.45, 'rgba(180, 230, 255, 0.55)');
+    grad.addColorStop(0.8,  'rgba(90, 170, 255, 0.20)');
+    grad.addColorStop(1,    'rgba(90, 170, 255, 0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(warpPx, warpPy, R, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Iris: dos anillos discontinuos girando en sentidos opuestos
+    ctx.translate(warpPx, warpPy);
+    ctx.strokeStyle = `rgba(200, 240, 255, ${(0.55 * g).toFixed(3)})`;
+    ctx.lineWidth   = 2;
+    ctx.setLineDash([12, 9]);
+    ctx.lineDashOffset = -animClock * 45;
+    ctx.beginPath();
+    ctx.arc(0, 0, R * 1.07, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.lineDashOffset = animClock * 60;
+    ctx.globalAlpha    = 0.6;
+    ctx.beginPath();
+    ctx.arc(0, 0, R * 1.18, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Fase salto: rayos de estrellas estiradas + anillo expansivo + destello
+  if (warpTimer > WARP_PORTAL && warpRayos) {
+    const q    = Math.min(1, (warpTimer - WARP_PORTAL) / (WARP_SALTO - WARP_PORTAL));
+    const fade = 1 - q;
+
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.lineCap = 'round';
+
+    // Rayos: cada oleada arranca en su t0 y se estira y se aleja del centro
+    // mientras se apaga
+    ctx.strokeStyle = 'rgba(190, 230, 255, 1)';
+    ctx.lineWidth   = 2;
+    for (const r of warpRayos) {
+      const edad = q - r.t0;
+      if (edad <= 0) continue;
+      const pr  = Math.min(1, edad / (1 - r.t0));   // progreso propio del rayo
+      const len = r.len * (0.3 + 0.7 * pr);
+      const r0  = r.r0 + r.len * pr * 0.6;
+      ctx.globalAlpha = fade * 0.85 * Math.min(1, edad * 6);
+      ctx.beginPath();
+      ctx.moveTo(warpPx + Math.cos(r.ang) * r0,         warpPy + Math.sin(r.ang) * r0);
+      ctx.lineTo(warpPx + Math.cos(r.ang) * (r0 + len), warpPy + Math.sin(r.ang) * (r0 + len));
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+
+    // Anillo expansivo del colapso
+    ctx.strokeStyle = `rgba(200, 240, 255, ${(0.7 * fade).toFixed(3)})`;
+    ctx.lineWidth   = 3;
+    ctx.beginPath();
+    ctx.arc(warpPx, warpPy, 30 + 460 * q, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Destello blanco que llena la pantalla y se apaga
+    ctx.fillStyle = `rgba(240, 250, 255, ${(0.85 * fade * fade).toFixed(3)})`;
+    ctx.fillRect(0, 0, W, H);
+    ctx.restore();
+  }
+}
+
 function draw() {
   ctx.fillStyle = '#000';
   ctx.fillRect(0, 0, W, H);
+
+  // Temblor del salto: el mundo entero se agita; el HUD queda fuera y estable
+  ctx.save();
+  if (warpShake > 0)
+    ctx.translate(rand(-warpShake, warpShake), rand(-warpShake, warpShake));
 
   particles.forEach(p => p.draw());
   vapores.forEach(v => v.draw());
@@ -1710,11 +2146,16 @@ function draw() {
   powerUps.forEach(p => p.draw());
   bullets.forEach(b => b.draw());
   ship.draw();
+  ctx.restore();
 
   drawHUD();
 
+  drawAnuncioNivel();   // estampado «NIVEL X» del inicio de nivel
+
+  drawWarp();   // portal y destello del salto de nivel, por encima de todo
+
   if (state === 'gameover')
-    drawOverlay('GAME OVER', `PUNTAJE: ${score}   —   ESPACIO PARA REINICIAR`);
+    drawOverlay('GAME OVER', `POINTS: ${score}   —   ESPACIO PARA REINICIAR`);
 }
 
 // ── Loop principal ────────────────────────────────────────────────────────────
