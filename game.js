@@ -38,11 +38,18 @@ const randInt = (min, max) => Math.floor(rand(min, max + 1));
 // (string) o un degradado lineal `{ x0, y0, x1, y1, stops }` en coordenadas
 // locales de la nave. Efectos exclusivos opt-in: `glow` (resplandor, con
 // boostColor/boostBlur al activar el power-up), `sparkle` (colores RGB de la
-// estela de chispas al propulsar), `wings` (alas desplegables animadas, con
-// `navLights` opcionales de luz roja/verde en la punta), `flameCore`/`flameFade`
+// estela de chispas al propulsar), `wings` (alas desplegables animadas que se
+// abren con el power-up de velocidad, con `navLights` opcionales de luz
+// roja/verde en la punta), `flameCore`/`flameFade`
 // (llama de reactor con degradado en vez del trazo clásico), `rcs` (vapor de
 // los propulsores de control al rotar) e `iconShape` (silueta estática
-// alternativa para los iconos de vidas).
+// alternativa para los iconos de vidas). La propiedad `retro` — con `retroX`,
+// la boca de la tobera delantera — habilita la marcha atrás (flecha abajo):
+// empuje inverso con llama de morro. La propiedad `misiles` da misiles
+// guiados que se disparan con la tecla M (dos por nivel). `fireRate`
+// multiplica la cadencia de disparo, `aura` añade un halo iridiscente
+// pulsante, `sideThrusters` son toberas gemelas de jetpack y `stardust`
+// destellos dorados en el casco.
 const SKINS = [
   {
     name: 'Clásica',
@@ -58,6 +65,14 @@ const SKINS = [
                  stops: [[0, 'rgba(215, 230, 245, 0.30)'],
                          [0.5, 'rgba(130, 150, 175, 0.13)'],
                          [1, 'rgba(10, 20, 35, 0.38)']] },
+    // Alas delta neutras, entre cabina y aletas traseras
+    wings: {
+      pivot: [-3, -7.5],
+      fold: 0.85,
+      fill: 'rgba(255, 255, 255, 0.16)',
+      pts: [[1, -6.5], [-8, -12.5], [-14, -14.5], [-17.5, -10], [-12, -5], [-6, -3.5]],
+      tips: [[-13.2, -13.6], [-16.6, -9.6]],
+    },
     details: [
       // Cabina: cristal cian translúcido con reflejo
       { pts: [[17, 0], [13.5, -2.6], [10, -2], [10, 2], [13.5, 2.6]],
@@ -90,6 +105,14 @@ const SKINS = [
                  stops: [[0, 'rgba(255, 170, 220, 0.30)'],
                          [0.5, 'rgba(200, 90, 160, 0.13)'],
                          [1, 'rgba(60, 10, 40, 0.40)']] },
+    // Alas rasantes al fuselaje, por debajo de los botalones gemelos
+    wings: {
+      pivot: [-5, -8],
+      fold: 0.85,
+      fill: 'rgba(255, 68, 170, 0.20)',
+      pts: [[0, -7], [-8, -12.5], [-14, -14.5], [-17.5, -10], [-12.5, -5], [-6, -4]],
+      tips: [[-13.2, -13.6], [-16.6, -9.6]],
+    },
     details: [
       // Cabina: cristal frío con reflejo
       { pts: [[16, 0], [12.5, -2.4], [9.5, -1.6], [9.5, 1.6], [12.5, 2.4]],
@@ -120,6 +143,14 @@ const SKINS = [
                  stops: [[0, 'rgba(170, 255, 170, 0.28)'],
                          [0.5, 'rgba(70, 190, 90, 0.12)'],
                          [1, 'rgba(5, 45, 15, 0.42)']] },
+    // Alas cortas que arrancan junto a la V de las aletas
+    wings: {
+      pivot: [-3, -4.5],
+      fold: 0.85,
+      fill: 'rgba(85, 255, 85, 0.16)',
+      pts: [[2, -4], [-6, -9.5], [-12, -11.5], [-15.5, -7.5], [-10.5, -3.5], [-4, -2.5]],
+      tips: [[-11.2, -10.7], [-14.7, -7.2]],
+    },
     details: [
       // Quilla central hasta la tobera
       [[20, 0], [-10.5, 0]],
@@ -153,6 +184,14 @@ const SKINS = [
                  stops: [[0, 'rgba(255, 235, 150, 0.32)'],
                          [0.5, 'rgba(220, 170, 50, 0.12)'],
                          [1, 'rgba(80, 50, 5, 0.42)']] },
+    // Alas doradas compactas, acordes al casco corto
+    wings: {
+      pivot: [-2, -7],
+      fold: 0.9,
+      fill: 'rgba(255, 221, 68, 0.18)',
+      pts: [[3, -6], [-5, -11], [-11, -13], [-14.5, -9], [-9.5, -4.5], [-3, -3.5]],
+      tips: [[-10.2, -12.2], [-13.7, -8.7]],
+    },
     details: [
       // Cabina: cristal ámbar con reflejo
       { pts: [[14, 0], [11.5, -2.4], [9, -2.8], [9, 2.8], [11.5, 2.4]],
@@ -186,6 +225,13 @@ const SKINS = [
                  stops: [[0, 'rgba(160, 220, 255, 0.20)'],
                          [0.5, 'rgba(100, 180, 255, 0.08)'],
                          [1, 'rgba(40, 90, 180, 0.14)']] },
+    // Alas espectrales: muy translúcidas y sin detalle de puntas
+    wings: {
+      pivot: [-3, -5],
+      fold: 0.85,
+      fill: 'rgba(153, 204, 255, 0.13)',
+      pts: [[1, -4.5], [-7, -10], [-13, -12], [-16.5, -8], [-11.5, -3.5], [-5, -2.5]],
+    },
     details: [
       // Cabina: brillo espectral
       { pts: [[13.5, 0], [11, -1.6], [8, -2.2], [8, 2.2], [11, 1.6]],
@@ -204,17 +250,24 @@ const SKINS = [
     flameFade: 'rgba(255, 95, 50, 0)',
     flameX: -7.5,
     rcs: true,                              // vapor de propulsores al rotar
+    fireRate: 0.75,                         // cadencia de disparo +33%: su ventaja
+    aura: { color: '#a6f', boost: '#f74' }, // halo iridiscente pulsante
+    // Jetpack: toberas gemelas en la espalda (llamas hacia atrás y afuera)
+    sideThrusters: [{ x: -6, y: -7, ang: Math.PI + 0.35 },
+                    { x: -6, y:  7, ang: Math.PI - 0.35 }],
+    // Polvo de estrella: destellos dorados repartidos por el traje
+    stardust: [[8, -4.5], [3, -6.5], [-1, -3], [12, 3.5], [5, 6], [-2, 6.5]],
     // Traje con volumen: luz solar arriba, sombra azulada abajo
     shapeFill: { x0: 0, y0: -9, x1: 0, y1: 9,
                  stops: [[0, 'rgba(255, 255, 255, 0.24)'],
                          [0.5, 'rgba(210, 220, 240, 0.10)'],
                          [1, 'rgba(90, 110, 150, 0.25)']] },
     glow: { color: '#a6f', blur: 8, boostColor: '#f74', boostBlur: 14 },
-    sparkle: ['166,110,255', '140,245,70'], // estela violeta y lima al propulsar
+    sparkle: ['166,110,255', '140,245,70', '255,200,80'], // estela violeta, lima y dorada al propulsar
     // Casco redondeado con muesca trasera
     shape: [[17, 0], [12, -7], [4, -9], [-4, -9], [-8, -6], [-5, 0],
             [-8, 6], [-4, 9], [4, 9], [12, 7]],
-    // Alas desplegables: giran sobre el pivote al propulsar (0) y se pliegan (fold)
+    // Alas desplegables: giran sobre el pivote con el acelerador (0) y se pliegan (fold)
     wings: {
       pivot: [-5, -4],
       fold: 0.9,
@@ -251,6 +304,13 @@ const SKINS = [
       { pts: [[-1, -8.3], [-1, -6.9]], color: '#c8cfe0' },
       { pts: [[2, 6.9], [2, 8.3]], color: '#c8cfe0' },
       { pts: [[-1, 6.9], [-1, 8.3]], color: '#c8cfe0' },
+      // Destello estelar en la visera dorada
+      { pts: [[15.2, -1.8], [15.2, 0.6]], color: 'rgba(255, 255, 255, 0.55)' },
+      { pts: [[14.3, -0.6], [16.1, -0.6]], color: 'rgba(255, 255, 255, 0.55)' },
+      // Parche de misión en el hombro: franja tricolor
+      { pts: [[2.6, 4.4], [2.6, 6.4]], color: '#f66' },
+      { pts: [[3.5, 4.4], [3.5, 6.4]], color: '#fd4' },
+      { pts: [[4.4, 4.4], [4.4, 6.4]], color: '#4af' },
       // Tobera encajada en la muesca trasera del traje
       { pts: [[-5.5, -0.8], [-7.5, -1.8], [-7.5, 1.8], [-5.5, 0.8]],
         color: '#8a94a6', fill: '#1d232e' },
@@ -258,6 +318,107 @@ const SKINS = [
     // Silueta estática con alas abiertas para los iconos de vidas
     iconShape: [[18, 0], [10, -8], [0, -9], [-15, -15], [-18, -9], [-8, -5],
                 [-6, 0], [-8, 5], [-18, 9], [-15, 15], [0, 9], [10, 8]],
+  },
+  {
+    name: 'Retronave',
+    color: '#f95',
+    boost: '#fff',
+    flame: 'rgba(255, 140, 60, 0.85)',
+    flameCore: 'rgba(255, 236, 205, 0.95)',   // blanco cálido en la tobera
+    flameFade: 'rgba(255, 140, 60, 0)',
+    flameX: -10.5,
+    retro: true,   // puede dar marcha atrás: retrocohetes en el morro
+    retroX: 15,    // boca de las toberas retrógradas, donde nace la llama frontal
+    // Remolcadora de morro en pinza: dos toberas retrógradas flanqueando un
+    // morro cóncavo, y muesca trasera para alojar la tobera principal
+    shape: [[21, -6], [16, -8.5], [5, -9.5], [-7, -8], [-11.5, -5], [-7.5, -2.5],
+            [-7.5, 2.5], [-11.5, 5], [-7, 8], [5, 9.5], [16, 8.5], [21, 6],
+            [16.5, 3], [14, 0], [16.5, -3]],
+    // Cobre pulido: brillo cálido arriba, vientre tostado en sombra
+    shapeFill: { x0: 0, y0: -9.5, x1: 0, y1: 9.5,
+                 stops: [[0, 'rgba(255, 205, 150, 0.28)'],
+                         [0.5, 'rgba(205, 125, 60, 0.12)'],
+                         [1, 'rgba(65, 28, 5, 0.42)']] },
+    // Alas de cobre sobre el lomo trasero, sin tapar la pinza del morro
+    wings: {
+      pivot: [-3, -7.5],
+      fold: 0.85,
+      fill: 'rgba(255, 153, 85, 0.18)',
+      pts: [[2, -6.5], [-6, -12], [-12, -14], [-15.5, -9.5], [-10.5, -5], [-4, -4]],
+      tips: [[-11.2, -13.1], [-14.7, -9.2]],
+    },
+    details: [
+      // Cabina: cristal ámbar con reflejo, tras la boca del morro
+      { pts: [[12, 0], [8.8, -2.8], [5.5, -2.4], [5.5, 2.4], [8.8, 2.8]],
+        color: '#ffe2b8', fill: 'rgba(255, 190, 120, 0.28)' },
+      { pts: [[10.3, -1], [7, -1.6]], color: 'rgba(255, 255, 255, 0.7)' },
+      // Tobera principal, encajada en la muesca trasera
+      { pts: [[-7.5, -1.9], [-11, -3.5], [-11, 3.5], [-7.5, 1.9]],
+        color: '#8a94a6', fill: '#1d232e' },
+      // Toberas retrógradas: boquillas oscuras dentro de cada pinza del morro
+      { pts: [[17.5, -6.9], [20, -6.2], [20, -5.2], [17.5, -4.8]],
+        color: '#8a94a6', fill: '#1d232e' },
+      { pts: [[17.5, 6.9], [20, 6.2], [20, 5.2], [17.5, 4.8]],
+        color: '#8a94a6', fill: '#1d232e' },
+      // Líneas de panel y quilla central hasta la tobera
+      { pts: [[2, -5.2], [2, 5.2]], color: 'rgba(255, 255, 255, 0.15)' },
+      { pts: [[-3, -6.8], [-3, 6.8]], color: 'rgba(255, 255, 255, 0.12)' },
+      { pts: [[10, 0], [-7, 0]], color: 'rgba(255, 255, 255, 0.10)' },
+      // Volumen: luz en el lomo superior y sombra en el vientre
+      { pts: [[20, -6.3], [15.7, -8.2], [5, -9.1], [-6.9, -7.7], [-11.2, -4.9]],
+        color: 'rgba(255, 255, 255, 0.45)' },
+      { pts: [[20, 6.3], [15.7, 8.2], [5, 9.1], [-6.9, 7.7], [-11.2, 4.9]],
+        color: 'rgba(0, 0, 0, 0.4)' },
+    ],
+  },
+  {
+    name: 'Caza',
+    color: '#cdd5de',
+    boost: '#fff',
+    flame: 'rgba(255, 170, 80, 0.9)',
+    flameCore: 'rgba(255, 240, 210, 0.95)',   // postcombustión blanca en la tobera
+    flameFade: 'rgba(255, 170, 80, 0)',
+    flameX: -10.5,
+    misiles: 2,   // misiles guiados por nivel (tecla M)
+    // Fuselaje de caza terrestre: aguja de morro, quilla y estabilizadores de
+    // cola; las alas en flecha se despliegan con el acelerador
+    shape: [[24, 0], [13, -2.8], [-9, -3.2], [-13, -6.5], [-16.5, -7.5], [-14, -2.8],
+            [-11, -2.6], [-11, 2.6], [-14, 2.8], [-16.5, 7.5], [-13, 6.5],
+            [-9, 3.2], [13, 2.8]],
+    // Gris cañón: panas claras arriba, vientre en sombra
+    shapeFill: { x0: 0, y0: -8, x1: 0, y1: 8,
+                 stops: [[0, 'rgba(210, 220, 230, 0.30)'],
+                         [0.5, 'rgba(140, 155, 170, 0.15)'],
+                         [1, 'rgba(25, 35, 45, 0.42)']] },
+    // Alas en flecha retráctiles, montadas sobre los estabilizadores
+    wings: {
+      pivot: [-4, -3.5],
+      fold: 0.85,
+      fill: 'rgba(200, 215, 228, 0.20)',
+      pts: [[0, -3], [-7, -10.5], [-12.5, -12.5], [-16, -9], [-11, -4], [-5, -2.5]],
+      tips: [[-11.8, -11.7], [-15.3, -8.6]],
+    },
+    details: [
+      // Cabina en burbuja: cristal cian con reflejo
+      { pts: [[14, 0], [10.5, -2.7], [6.5, -2.3], [6.5, 2.3], [10.5, 2.7]],
+        color: '#bfe9ff', fill: 'rgba(140, 210, 255, 0.30)' },
+      { pts: [[12.6, -1], [9, -1.7]], color: 'rgba(255, 255, 255, 0.75)' },
+      // Tobera del reactor con aro gris, sobresaliendo de la cola
+      { pts: [[-11, -1.9], [-14.5, -3.2], [-14.5, 3.2], [-11, 1.9]],
+        color: '#8a94a6', fill: '#1d232e' },
+      // Misiles en rieles alares, a los costados del fuselaje
+      { pts: [[-1, -3.4], [-8.5, -3.9]], color: '#e8eef5' },
+      { pts: [[-1, 3.4], [-8.5, 3.9]], color: '#e8eef5' },
+      // Toma de aire y líneas de panel
+      { pts: [[8.5, -3], [5.5, -3]], color: 'rgba(255, 255, 255, 0.2)' },
+      { pts: [[5, -2.9], [5, 2.9]], color: 'rgba(255, 255, 255, 0.15)' },
+      { pts: [[16, 0], [-11, 0]], color: 'rgba(255, 255, 255, 0.10)' },
+      // Volumen: luz en el lomo y sombra en el vientre
+      { pts: [[23, -0.5], [13, -2.4], [-8.8, -2.9], [-13.2, -6.2], [-15.9, -7.2]],
+        color: 'rgba(255, 255, 255, 0.45)' },
+      { pts: [[23, 0.5], [13, 2.4], [-8.8, 2.9], [-13.2, 6.2], [-15.9, 7.2]],
+        color: 'rgba(0, 0, 0, 0.4)' },
+    ],
   },
 ];
 
@@ -281,6 +442,8 @@ function cycleSkin() {
   skinIndex = (skinIndex + 1) % SKINS.length;
   saveSkinIndex();
   skinToastTimer = 1.6;
+  // El caza estrena sus misiles al equiparse (alternar skins no los duplica)
+  if (ship) ship.missiles = Math.max(ship.missiles ?? 0, SKINS[skinIndex].misiles ?? 0);
 }
 
 // Resuelve un relleno: color plano (string) o degradado lineal definido por
@@ -365,6 +528,123 @@ class Bullet {
     ctx.beginPath();
     ctx.moveTo(-2, 0);
     ctx.lineTo(3, 0);
+    ctx.stroke();
+
+    ctx.restore();
+  }
+}
+
+// ── Missile (misil guiado del caza) ───────────────────────────────────────────
+const MISSILE_V0   = 140;   // velocidad al salir del pilón (px/s)
+const MISSILE_VMAX = 460;   // techo de velocidad en vuelo
+const MISSILE_ACC  = 620;   // aceleración del cohete (px/s²)
+const MISSILE_TURN = 5;     // cadencia de giro máxima (rad/s)
+const MISSILE_TTL  = 4;     // vida útil: si se agota sin impactar, falla
+
+// Asteroide más cercano a un punto, midiendo por el camino más corto con
+// wrap (el más próximo aunque esté al otro lado del borde de la pantalla)
+function asteroideMasCercano(x, y) {
+  let mejor = null, dMejor = Infinity;
+  for (const a of asteroids) {
+    if (a.dead) continue;
+    const dx = wrap(a.x - x + W / 2, W) - W / 2;
+    const dy = wrap(a.y - y + H / 2, H) - H / 2;
+    const d  = Math.hypot(dx, dy);
+    if (d < dMejor) { dMejor = d; mejor = a; }
+  }
+  return mejor;
+}
+
+// Misil guiado: persigue al asteroide que se le asignó (el más cercano a la
+// nave al lanzarse) girando con cadencia limitada, así que curva de verdad.
+// Si el objetivo muere en vuelo, refija al más cercano vivo.
+class Missile {
+  constructor(x, y, angle, target) {
+    this.x = x;
+    this.y = y;
+    this.angle  = angle;      // rumbo actual, gira hacia el objetivo
+    this.speed  = MISSILE_V0;
+    this.target = target;
+    this.ttl    = MISSILE_TTL;
+    this.radius = 3;
+    this.dead   = false;
+  }
+
+  update(dt) {
+    // Refijado en vuelo: objetivo muerto (o ninguno) → el más cercano vivo;
+    // sin asteroides, sigue recto hasta agotar su vida útil
+    if (!this.target || this.target.dead)
+      this.target = asteroideMasCercano(this.x, this.y);
+
+    if (this.target) {
+      // Delta con wrap por el eje más corto: persigue a través del borde
+      const dx   = wrap(this.target.x - this.x + W / 2, W) - W / 2;
+      const dy   = wrap(this.target.y - this.y + H / 2, H) - H / 2;
+      const goal = Math.atan2(dy, dx);
+      let  diff  = ((goal - this.angle + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+      const giro = MISSILE_TURN * dt;
+      this.angle += Math.max(-giro, Math.min(giro, diff));
+    }
+
+    this.speed = Math.min(MISSILE_VMAX, this.speed + MISSILE_ACC * dt);
+    this.x = wrap(this.x + Math.cos(this.angle) * this.speed * dt, W);
+    this.y = wrap(this.y + Math.sin(this.angle) * this.speed * dt, H);
+
+    // Estela de humo: nube que nace en la tobera, frena, crece y se disipa
+    vapores.push(new PuffVapor(
+      this.x - Math.cos(this.angle) * 7,
+      this.y - Math.sin(this.angle) * 7,
+      -Math.cos(this.angle) * 30 + rand(-15, 15),
+      -Math.sin(this.angle) * 30 + rand(-15, 15),
+      rand(1.5, 2.5),        // radio al nacer: hilo fino
+      rand(14, 22),          // expansión
+      rand(0.35, 0.6),       // vida corta: rastro ceñido
+      rand(0.2, 0.35)));     // humo tenue
+
+    this.ttl -= dt;
+    if (this.ttl <= 0) this.dead = true;
+  }
+
+  // Misil vectorial: cuerpo con morro, aletas en cruz y llama de cohete,
+  // orientado a su rumbo
+  draw() {
+    ctx.save();
+    ctx.translate(this.x, this.y);
+    ctx.rotate(this.angle);
+    ctx.lineCap  = 'round';
+    ctx.lineJoin = 'round';
+
+    // Llama del cohete, parpadeante hacia atrás
+    if (Math.random() > 0.3) {
+      ctx.strokeStyle = 'rgba(255, 180, 80, 0.9)';
+      ctx.lineWidth   = 2;
+      ctx.beginPath();
+      ctx.moveTo(-4, 0);
+      ctx.lineTo(-4 - rand(5, 10), 0);
+      ctx.stroke();
+    }
+
+    // Cuerpo y morro cónico
+    ctx.strokeStyle = '#e8eef5';
+    ctx.lineWidth   = 2;
+    ctx.beginPath();
+    ctx.moveTo(-5, 0);
+    ctx.lineTo(4, 0);
+    ctx.stroke();
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(4, -1.4);
+    ctx.lineTo(7.5, 0);
+    ctx.lineTo(4, 1.4);
+    ctx.closePath();
+    ctx.stroke();
+
+    // Aletas en cruz en la cola
+    ctx.beginPath();
+    ctx.moveTo(-5, -2.2);
+    ctx.lineTo(-2.5, 0);
+    ctx.moveTo(-5, 2.2);
+    ctx.lineTo(-2.5, 0);
     ctx.stroke();
 
     ctx.restore();
@@ -890,6 +1170,9 @@ class Ship {
     this.vy     = 0;
     this.radius = 12;
     this.thrusting      = false;
+    this.retroThrusting = false;   // marcha atrás activa este frame
+    this.missiles       = SKINS[skinIndex].misiles ?? 0;   // misiles guiados (solo el caza)
+    this.pylonSide      = 1;   // costado del pilón que dispara el próximo misil
     this.invincible     = 3;
     this.shootCooldown  = 0;
     this.speedTimer     = 0;
@@ -938,16 +1221,27 @@ class Ship {
     if (keys['ArrowLeft'])  this.angle -= ROT * dt;
     if (keys['ArrowRight']) this.angle += ROT * dt;
 
+    const skin = SKINS[skinIndex];
+
     this.thrusting = !!keys['ArrowUp'];
     if (this.thrusting) {
       this.vx += Math.cos(this.angle) * THRUST * dt;
       this.vy += Math.sin(this.angle) * THRUST * dt;
     }
 
-    // Alas desplegables: se abren al propulsar y se recogen al soltar
-    const skin = SKINS[skinIndex];
+    // Marcha atrás (exclusiva de las skins con toberas retrógradas): empuje
+    // hacia atrás, más suave que el frontal, en contra del morro
+    const RETRO_MULT = 0.65;   // los retrocohetes de morro empujan menos
+    this.retroThrusting = !!(skin.retro && keys['ArrowDown']);
+    if (this.retroThrusting) {
+      this.vx -= Math.cos(this.angle) * THRUST * RETRO_MULT * dt;
+      this.vy -= Math.sin(this.angle) * THRUST * RETRO_MULT * dt;
+    }
+
+    // Alas desplegables: se abren con el power-up de velocidad y se recogen
+    // al agotarse
     if (skin.wings) {
-      const target = this.thrusting ? 0 : skin.wings.fold;
+      const target = this.speedTimer > 0 ? 0 : skin.wings.fold;
       this.wingAngle += (target - this.wingAngle) * Math.min(1, dt * 6);
     }
 
@@ -962,6 +1256,22 @@ class Ship {
       p.vx = Math.cos(back) * sp + this.vx * 0.5;
       p.vy = Math.sin(back) * sp + this.vy * 0.5;
       p.life = p.ttl = rand(0.3, 0.6);
+      particles.push(p);
+    }
+
+    // Chispas del jetpack: ráfagas ocasionales desde las toberas laterales
+    if (this.thrusting && skin.sideThrusters && Math.random() < 0.35) {
+      const t  = skin.sideThrusters[randInt(0, skin.sideThrusters.length - 1)];
+      const ca = Math.cos(this.angle), sa = Math.sin(this.angle);
+      const p  = new Particle(
+        this.x + t.x * ca - t.y * sa,
+        this.y + t.x * sa + t.y * ca,
+        '255, 200, 80');
+      const a  = this.angle + t.ang + rand(-0.4, 0.4);
+      const sp = rand(50, 110);
+      p.vx   = Math.cos(a) * sp + this.vx * 0.5;
+      p.vy   = Math.sin(a) * sp + this.vy * 0.5;
+      p.life = p.ttl = rand(0.2, 0.4);
       particles.push(p);
     }
 
@@ -982,6 +1292,21 @@ class Ship {
       particles.push(p);
     }
 
+    // Chorro de los retrocohetes: vapor cálido despedido hacia delante desde
+    // el morro mientras la nave da marcha atrás (skins que definen `retro`)
+    if (this.retroThrusting && Math.random() < 0.6) {
+      const p = new Particle(
+        this.x + Math.cos(this.angle) * skin.retroX,
+        this.y + Math.sin(this.angle) * skin.retroX,
+        '255, 180, 120');
+      const a  = this.angle + rand(-0.3, 0.3);
+      const sp = rand(60, 140);
+      p.vx   = Math.cos(a) * sp + this.vx * 0.5;
+      p.vy   = Math.sin(a) * sp + this.vy * 0.5;
+      p.life = p.ttl = rand(0.2, 0.45);
+      particles.push(p);
+    }
+
     this.vx *= DRAG;
     this.vy *= DRAG;
     this.x = wrap(this.x + this.vx * dt, W);
@@ -990,7 +1315,8 @@ class Ship {
 
   tryShoot() {
     if (this.shootCooldown > 0 || this.dead) return [];
-    this.shootCooldown = 0.2;
+    // Cadencia propia de la skin (Russ dispara un 33% más rápido)
+    this.shootCooldown = 0.2 * (SKINS[skinIndex].fireRate ?? 1);
     const NOSE = 21;
     const ox = this.x + Math.cos(this.angle) * NOSE;
     const oy = this.y + Math.sin(this.angle) * NOSE;
@@ -1018,6 +1344,25 @@ class Ship {
     return [new Bullet(ox, oy, this.angle)];
   }
 
+  // Misil guiado: persigue al asteroide más cercano. Dos por nivel (solo la
+  // skin que define `misiles`); sin blanco en pantalla, no gasta munición
+  tryFireMissile() {
+    if (this.dead || !SKINS[skinIndex].misiles || this.missiles <= 0) return;
+    const target = asteroideMasCercano(this.x, this.y);
+    if (!target) return;
+    this.missiles--;
+
+    // Sale del pilón alar, alternando costados, con el rumbo del morro
+    this.pylonSide = -this.pylonSide;
+    const ca = Math.cos(this.angle), sa = Math.sin(this.angle);
+    const ox = this.x + 2 * ca - 5.5 * this.pylonSide * sa;
+    const oy = this.y + 2 * sa + 5.5 * this.pylonSide * ca;
+    missiles.push(new Missile(ox, oy, this.angle, target));
+
+    // Fogonazo de lanzamiento: humo y chispas en el pilón
+    explode(ox, oy, 6, '235, 240, 245');
+  }
+
   draw() {
     if (this.dead) return;
     // Parpadeo durante invencibilidad de reaparición
@@ -1039,6 +1384,23 @@ class Ship {
     ctx.strokeStyle = base;
     ctx.lineWidth   = 1.5;
     ctx.lineJoin    = 'round';
+
+    // Aura iridiscente pulsante de las skins que la definen (naranja con boost)
+    if (skin.aura) {
+      const rgbAura = hexToRgbTriplet(boosted && skin.aura.boost ? skin.aura.boost : skin.aura.color);
+      const alfaA   = 0.11 + 0.05 * Math.sin(animClock * 3.1);
+      const gAura   = ctx.createRadialGradient(0, 0, 5, 0, 0, 27);
+      gAura.addColorStop(0,   `rgba(${rgbAura}, ${alfaA.toFixed(3)})`);
+      gAura.addColorStop(0.6, `rgba(${rgbAura}, ${(alfaA * 0.5).toFixed(3)})`);
+      gAura.addColorStop(1,   `rgba(${rgbAura}, 0)`);
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.fillStyle = gAura;
+      ctx.beginPath();
+      ctx.arc(0, 0, 27, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
 
     // Resplandor de las skins que lo definen (con boost cambia a su color real)
     if (skin.glow) {
@@ -1062,34 +1424,30 @@ class Ship {
       if (d.color) ctx.strokeStyle = base;
     }
 
-    // Llama del propulsor (más larga con el power-up activo)
-    if (this.thrusting && Math.random() > 0.35) {
-      ctx.setLineDash([]);   // la llama siempre con trazo sólido
-      if (skin.flameCore) {
-        // Llama de reactor con degradado: blanco-azul en la tobera y naranja
-        // que se desvanece en la punta (solo skins que definen `flameCore`)
-        const len  = rand(9, 16) * (boosted ? 1.6 : 1) * this.warpFlame;
-        const half = (boosted ? 4.5 : 3.5) * Math.min(1.5, this.warpFlame);
-        const grad = ctx.createLinearGradient(skin.flameX, 0, skin.flameX - len, 0);
-        grad.addColorStop(0, skin.flameCore);
-        grad.addColorStop(0.55, skin.flame);
-        grad.addColorStop(1, skin.flameFade ?? 'rgba(255, 80, 20, 0)');
-        ctx.fillStyle = grad;
+    // Polvo de estrella: puntitos dorados titilando desincronizados en el traje
+    if (skin.stardust) {
+      ctx.fillStyle = '#ffd76a';
+      for (let i = 0; i < skin.stardust.length; i++) {
+        const tw = 0.5 + 0.5 * Math.sin(animClock * (2.2 + (i % 3) * 0.9) + i * 2.4);
+        ctx.globalAlpha = (0.2 + 0.65 * tw) * this.warpAlpha;
         ctx.beginPath();
-        ctx.moveTo(skin.flameX, -half);
-        ctx.lineTo(skin.flameX - len, 0);
-        ctx.lineTo(skin.flameX, half);
-        ctx.closePath();
+        ctx.arc(skin.stardust[i][0], skin.stardust[i][1], 1.1, 0, Math.PI * 2);
         ctx.fill();
-      } else {
-        ctx.beginPath();
-        ctx.moveTo(skin.flameX, -4);
-        ctx.lineTo(skin.flameX - rand(6, 14) * (boosted ? 1.6 : 1) * this.warpFlame, 0);
-        ctx.lineTo(skin.flameX,  4);
-        ctx.strokeStyle = skin.flame;
-        ctx.stroke();
       }
+      ctx.globalAlpha = this.warpAlpha;
     }
+
+    // Llama del propulsor trasero (más larga con el power-up activo)
+    if (this.thrusting && Math.random() > 0.35) this.drawFlame(skin.flameX, 0, Math.PI);
+
+    // Llamas gemelas del jetpack (skins que definen `sideThrusters`)
+    if (this.thrusting && skin.sideThrusters && Math.random() > 0.35)
+      for (const t of skin.sideThrusters) this.drawFlame(t.x, t.y, t.ang);
+
+    // Llama de los retrocohetes del morro: nace en la tobera delantera y
+    // dispara hacia delante de la nave al dar marcha atrás (solo skins
+    // que definen `retro`)
+    if (this.retroThrusting && Math.random() > 0.35) this.drawFlame(skin.retroX, 0, 0);
 
     ctx.restore();
 
@@ -1101,6 +1459,42 @@ class Ship {
       this.drawShield();
       ctx.globalAlpha = 1;
     }
+  }
+
+  // Llama de un propulsor: nace en la coordenada local (x, y) de la nave y
+  // crece en la dirección `ang` (0 = hacia delante, PI = hacia atrás). Con
+  // degradado de reactor si la skin define `flameCore`; trazo clásico si no.
+  // Se estira con el power-up de velocidad y se escala durante el salto warp.
+  drawFlame(x, y, ang) {
+    const skin    = SKINS[skinIndex];
+    const boosted = this.speedTimer > 0;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(ang);
+    ctx.setLineDash([]);   // la llama siempre con trazo sólido
+    if (skin.flameCore) {
+      const len  = rand(9, 16) * (boosted ? 1.6 : 1) * this.warpFlame;
+      const half = (boosted ? 4.5 : 3.5) * Math.min(1.5, this.warpFlame);
+      const grad = ctx.createLinearGradient(0, 0, len, 0);
+      grad.addColorStop(0, skin.flameCore);
+      grad.addColorStop(0.55, skin.flame);
+      grad.addColorStop(1, skin.flameFade ?? 'rgba(255, 80, 20, 0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.moveTo(0, -half);
+      ctx.lineTo(len, 0);
+      ctx.lineTo(0, half);
+      ctx.closePath();
+      ctx.fill();
+    } else {
+      ctx.beginPath();
+      ctx.moveTo(0, -4);
+      ctx.lineTo(rand(6, 14) * (boosted ? 1.6 : 1) * this.warpFlame, 0);
+      ctx.lineTo(0,  4);
+      ctx.strokeStyle = skin.flame;
+      ctx.stroke();
+    }
+    ctx.restore();
   }
 
   // Burbuja de energía del escudo, estilo película: esfera translúcida con
@@ -1419,7 +1813,7 @@ class PowerUp {
 }
 
 // ── Estado del juego ──────────────────────────────────────────────────────────
-let ship, bullets, asteroids, particles, vapores, powerUps;
+let ship, bullets, missiles, asteroids, particles, vapores, powerUps;
 let score, lives, level;
 let state;      // 'playing' | 'dead' | 'warp' | 'gameover'
 let deadTimer;
@@ -1468,6 +1862,7 @@ function spawnAsteroids(count) {
 function initGame() {
   ship          = new Ship();
   bullets   = [];
+  missiles  = [];
   asteroids = [];
   particles = [];
   vapores   = [];
@@ -1483,6 +1878,7 @@ function initGame() {
 function nextLevel() {
   level++;
   bullets   = [];
+  missiles  = [];
   particles = [];
   vapores   = [];
   powerUps  = [];
@@ -1493,6 +1889,22 @@ function nextLevel() {
 
 function explode(x, y, count = 8, color = '255,255,255') {
   for (let i = 0; i < count; i++) particles.push(new Particle(x, y, color));
+}
+
+// Destruye un asteroide por cualquier arma: marca el impacto, suma puntos
+// (con bonus del cometa), explota a su color y suelta un power-up si toca.
+// Los fragmentos los añade quien llama con a.split().
+function destruirAsteroid(a) {
+  a.dead = true;
+  score += POINTS[a.size];
+  if (a.fast) score += FAST_BONUS;   // bonus por el cometa
+  explode(a.x, a.y, a.size * 5, a.fast ? '225,240,255' : '255,255,255');
+  // El cometa estalla en una nube de vapor
+  if (a.fast) vapores.push(...rafagaVapor(a.x, a.y, 12));
+  // Probabilidad de soltar un power-up (velocidad, escudo o triple, a partes iguales)
+  if (Math.random() < DROP_CHANCE)
+    powerUps.push(new PowerUp(a.x, a.y,
+      ['velocidad', 'escudo', 'triple'][randInt(0, 2)]));
 }
 
 function killShip() {
@@ -1531,7 +1943,9 @@ function iniciarWarp() {
   warpRayos = null;
   warpShake = 0;
   ship.invincible = 0;
+  ship.retroThrusting = false;   // en el salto solo empuja el reactor principal
   bullets  = [];
+  missiles = [];
   powerUps = [];
 }
 
@@ -1662,12 +2076,14 @@ function update(dt) {
 
   if (state === 'gameover') {
     if (pressed('Space')) initGame();
+    pressed('KeyM');   // consume el misil: no debe salir al reiniciar
     particles.forEach(p => p.update(dt));
     particles = particles.filter(p => !p.dead);
     return;
   }
 
   if (state === 'dead') {
+    pressed('KeyM');   // consume el misil: no debe salir al reaparecer
     deadTimer -= dt;
     particles.forEach(p => p.update(dt));
     particles = particles.filter(p => !p.dead);
@@ -1683,6 +2099,7 @@ function update(dt) {
     const antes = warpTimer;
     warpTimer += dt;
     pressed('Space');   // consume la pulsación: no debe disparar al llegar
+    pressed('KeyM');    // y el misil: no debe salir durante el salto
 
     if (warpTimer <= WARP_IGN) {
       // Fase 1 (ignición): el reactor despierta con calma y la nave apenas
@@ -1801,14 +2218,19 @@ function update(dt) {
     bullets.push(...ship.tryShoot());
   }
 
+  // Misil guiado del caza (tecla M)
+  if (pressed('KeyM')) ship.tryFireMissile();
+
   ship.update(dt);
   bullets.forEach(b => b.update(dt));
+  missiles.forEach(m => m.update(dt));
   asteroids.forEach(a => a.update(dt));
   particles.forEach(p => p.update(dt));
   vapores.forEach(v => v.update(dt));
   powerUps.forEach(p => p.update(dt));
 
   bullets   = bullets.filter(b => !b.dead);
+  missiles  = missiles.filter(m => !m.dead);
   particles = particles.filter(p => !p.dead);
   vapores   = vapores.filter(v => !v.dead);
   powerUps  = powerUps.filter(p => !p.dead);
@@ -1837,22 +2259,27 @@ function update(dt) {
     for (const a of asteroids) {
       if (!a.dead && !b.dead && dist(b, a) < a.radius) {
         b.dead = true;
-        a.dead = true;
-        score += POINTS[a.size];
-        if (a.fast) score += FAST_BONUS;   // bonus por el cometa
-        explode(a.x, a.y, a.size * 5, a.fast ? '225,240,255' : '255,255,255');
-        // El cometa estalla en una nube de vapor
-        if (a.fast) vapores.push(...rafagaVapor(a.x, a.y, 12));
+        destruirAsteroid(a);
         newAsteroids.push(...a.split());
-        // Probabilidad de soltar un power-up (velocidad, escudo o triple, a partes iguales)
-        if (Math.random() < DROP_CHANCE)
-          powerUps.push(new PowerUp(a.x, a.y,
-            ['velocidad', 'escudo', 'triple'][randInt(0, 2)]));
+      }
+    }
+  }
+
+  // Misil vs asteroide: mismo trato que una bala (rompe en trozos), con un
+  // fogonazo extra del impacto
+  for (const m of missiles) {
+    for (const a of asteroids) {
+      if (!a.dead && !m.dead && dist(m, a) < a.radius) {
+        m.dead = true;
+        destruirAsteroid(a);
+        explode(a.x, a.y, 10, '255, 200, 130');
+        newAsteroids.push(...a.split());
       }
     }
   }
   asteroids = asteroids.filter(a => !a.dead).concat(newAsteroids);
   bullets   = bullets.filter(b => !b.dead);
+  missiles  = missiles.filter(m => !m.dead);
 
   // Nave vs asteroide
   const postNave = [];
@@ -1959,13 +2386,34 @@ function drawHUD() {
   for (let i = 0; i < lives; i++)
     drawLifeIcon(W - 16 - i * 22, 18);
 
-  // Aviso temporal al cambiar de skin
+  // Misiles restantes del caza: siluetas bajo las vidas, apagadas al gastarse
+  const maxMis = SKINS[skinIndex].misiles ?? 0;
+  for (let i = 0; i < maxMis; i++) {
+    ctx.save();
+    ctx.translate(W - 16 - i * 14, 38);
+    ctx.globalAlpha = i < ship.missiles ? 1 : 0.25;
+    ctx.strokeStyle = '#e8eef5';
+    ctx.lineWidth   = 1.5;
+    ctx.lineJoin    = 'round';
+    ctx.beginPath();
+    ctx.moveTo(0, -6);
+    ctx.lineTo(3, 5);
+    ctx.lineTo(-3, 5);
+    ctx.closePath();
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Aviso temporal al cambiar de skin (con pista del control exclusivo)
   if (skinToastTimer > 0) {
     const alpha = Math.min(1, skinToastTimer / 0.4).toFixed(2);   // desvanecido final
+    let hint = '';
+    if (SKINS[skinIndex].retro)   hint += '  ·  \u2193 MARCHA ATR\u00c1S';
+    if (SKINS[skinIndex].misiles) hint += '  ·  M = MISIL GUIADO';
     ctx.fillStyle = `rgba(255,255,255,${alpha})`;
     ctx.font = '14px monospace';
     ctx.textAlign = 'center';
-    ctx.fillText(`SKIN: ${SKINS[skinIndex].name.toUpperCase()}`, W / 2, H - 40);
+    ctx.fillText(`SKIN: ${SKINS[skinIndex].name.toUpperCase()}${hint}`, W / 2, H - 40);
   }
 
   // Indicadores de power-ups activos: texto + línea de color que se vacía.
@@ -2145,6 +2593,7 @@ function draw() {
   asteroids.forEach(a => a.draw());
   powerUps.forEach(p => p.draw());
   bullets.forEach(b => b.draw());
+  missiles.forEach(m => m.draw());
   ship.draw();
   ctx.restore();
 
