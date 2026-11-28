@@ -49,7 +49,8 @@ const randInt = (min, max) => Math.floor(rand(min, max + 1));
 // guiados que se disparan con la tecla M (dos por nivel). `fireRate`
 // multiplica la cadencia de disparo, `aura` añade un halo iridiscente
 // pulsante, `sideThrusters` son toberas gemelas de jetpack y `stardust`
-// destellos dorados en el casco.
+// destellos dorados en el casco. La propiedad `laser` habilita el láser
+// perforante que se dispara con la tecla L.
 const SKINS = [
   {
     name: 'Clásica',
@@ -251,6 +252,8 @@ const SKINS = [
     flameX: -7.5,
     rcs: true,                              // vapor de propulsores al rotar
     fireRate: 0.75,                         // cadencia de disparo +33%: su ventaja
+    laser: true,                            // láser perforante con la tecla L
+    laserColor: '#ff3b30',                  // rojo láser con núcleo blanco
     aura: { color: '#a6f', boost: '#f74' }, // halo iridiscente pulsante
     // Jetpack: toberas gemelas en la espalda (llamas hacia atrás y afuera)
     sideThrusters: [{ x: -6, y: -7, ang: Math.PI + 0.35 },
@@ -276,7 +279,7 @@ const SKINS = [
       pts: [[-3, -7], [-13, -14], [-18, -16], [-21, -12], [-16, -6], [-9, -4]],
       tips: [[-19, -15.5], [-20, -12.5]],
       // Luces de navegación en la punta: rojo babor / verde estribor
-      navLights: { rojo: '#f55', verde: '#5f5', pos: [-19.5, -14], size: 1.5 },
+      navLights: { rojo: '#ff4545', verde: '#3dff6e', pos: [-19.5, -14], size: 2.4, glow: 9 },
     },
     details: [
       // Casco burbuja translúcido con anillo violeta
@@ -645,6 +648,61 @@ class Missile {
     ctx.lineTo(-2.5, 0);
     ctx.moveTo(-5, 2.2);
     ctx.lineTo(-2.5, 0);
+    ctx.stroke();
+
+    ctx.restore();
+  }
+}
+
+// ── Laser (láser perforante de Russ) ──────────────────────────────────────────
+const LASER_CD  = 2;     // recarga entre disparos (s)
+const LASER_TTL = 0.22;  // vida del destello del rayo (s)
+
+// Rayo láser: efecto puro — el daño se resolvió de golpe al disparar. Se
+// dibuja como una línea hasta fuera de la pantalla: halo del color de la
+// skin y núcleo blanco, desvaneciéndose al agotarse.
+class LaserBeam {
+  constructor(x, y, angle, color) {
+    this.x = x;
+    this.y = y;
+    this.angle = angle;
+    this.color = color;
+    this.life  = this.ttl = LASER_TTL;
+    this.len   = 1400;   // cruza la pantalla de sobra; el canvas recorta
+    this.dead  = false;
+  }
+
+  update(dt) {
+    this.ttl -= dt;
+    if (this.ttl <= 0) this.dead = true;
+  }
+
+  draw() {
+    const a = this.ttl / this.life;
+    ctx.save();
+    ctx.translate(this.x, this.y);
+    ctx.rotate(this.angle);
+    ctx.globalAlpha = a;
+    ctx.lineCap = 'round';
+
+    // Halo rojo del rayo
+    ctx.shadowColor = this.color;
+    ctx.shadowBlur  = 14;
+    ctx.strokeStyle = this.color;
+    ctx.lineWidth   = 7;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(this.len, 0);
+    ctx.stroke();
+
+    // Núcleo blanco candente con bloom propio
+    ctx.shadowColor = '#fff';
+    ctx.shadowBlur  = 6;
+    ctx.strokeStyle = '#fff';
+    ctx.lineWidth   = 3;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(this.len, 0);
     ctx.stroke();
 
     ctx.restore();
@@ -1175,6 +1233,7 @@ class Ship {
     this.pylonSide      = 1;   // costado del pilón que dispara el próximo misil
     this.invincible     = 3;
     this.shootCooldown  = 0;
+    this.laserCd        = 0;   // recarga del láser (solo skins con `laser`)
     this.speedTimer     = 0;
     this.tripleTimer    = 0;
     this.shieldTimer    = 0;
@@ -1196,6 +1255,7 @@ class Ship {
     if (this.dead) return;
     if (this.invincible     > 0) this.invincible     -= dt;
     if (this.shootCooldown  > 0) this.shootCooldown  -= dt;
+    if (this.laserCd       > 0) this.laserCd       -= dt;
     if (this.shieldTimer    > 0) this.shieldTimer    -= dt;
     if (this.shieldRecovery > 0) this.shieldRecovery -= dt;
     if (this.shieldImpact   > 0) this.shieldImpact   -= dt;
@@ -1361,6 +1421,46 @@ class Ship {
 
     // Fogonazo de lanzamiento: humo y chispas en el pilón
     explode(ox, oy, 6, '235, 240, 245');
+  }
+
+  // Láser perforante (solo la skin que define `laser`): rayo instantáneo en
+  // la línea del morro que destruye todos los asteroides que atraviesa.
+  // Devuelve los fragmentos generados (o null si no disparó)
+  tryFireLaser() {
+    if (this.dead || !SKINS[skinIndex].laser || this.laserCd > 0) return null;
+    this.laserCd = LASER_CD;
+
+    const NOSE = 21;
+    const ca = Math.cos(this.angle), sa = Math.sin(this.angle);
+    const ox = this.x + ca * NOSE, oy = this.y + sa * NOSE;
+
+    // Raycast: asteroide atravesado = proyección hacia delante y desvío
+    // perpendicular al rayo menor que su radio
+    const tocados = [];
+    for (const a of asteroids) {
+      if (a.dead) continue;
+      const dx = a.x - ox, dy = a.y - oy;
+      const t  = dx * ca + dy * sa;              // distancia a lo largo del rayo
+      if (t <= 0) continue;
+      const perp = Math.abs(dx * sa - dy * ca);  // desvío perpendicular
+      if (perp < a.radius * 0.95) tocados.push([t, a]);
+    }
+    tocados.sort((p, q) => p[0] - q[0]);
+
+    // El rayo nace en el morro, rojo láser (o el color propio de la skin)
+    laserBeams.push(new LaserBeam(ox, oy, this.angle,
+      SKINS[skinIndex].laserColor ?? SKINS[skinIndex].color));
+
+    // Fogonazo de disparo en el morro, en el rojo del rayo
+    explode(ox, oy, 6, '255, 90, 90');
+
+    // Destruye todo lo atravesado y recoge los fragmentos
+    const trozos = [];
+    for (const [, a] of tocados) {
+      destruirAsteroid(a);
+      trozos.push(...a.split());
+    }
+    return trozos;
   }
 
   draw() {
@@ -1650,16 +1750,26 @@ class Ship {
         ctx.strokeStyle = base;
       }
       // Luz de navegación en la punta: roja a babor y verde a estribor,
-      // parpadeando alternadas como en las aeronaves reales
+      // parpadeando alternadas como en las aeronaves reales, con halo de
+      // resplandor y núcleo blanco candente para que se vean de lejos
       if (w.navLights) {
-        const fase = Math.floor(this.navPhase * 1.5) % 2 === 0;
+        const fase = Math.floor(this.navPhase * 2) % 2 === 0;
         if (m === 1 ? fase : !fase) {
           const [lx, ly] = xf(w.navLights.pos);
-          ctx.fillStyle = m === 1 ? w.navLights.rojo : w.navLights.verde;
+          const color = m === 1 ? w.navLights.rojo : w.navLights.verde;
+          const size  = w.navLights.size ?? 2.4;
+          ctx.save();
+          ctx.shadowColor = color;
+          ctx.shadowBlur  = w.navLights.glow ?? 9;
+          ctx.fillStyle   = color;
           ctx.beginPath();
-          ctx.arc(lx, ly, w.navLights.size ?? 1.5, 0, Math.PI * 2);
+          ctx.arc(lx, ly, size, 0, Math.PI * 2);
           ctx.fill();
-          ctx.fillStyle = base;
+          ctx.fillStyle = '#fff';   // núcleo blanco candente
+          ctx.beginPath();
+          ctx.arc(lx, ly, size * 0.45, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
         }
       }
     }
@@ -1813,7 +1923,7 @@ class PowerUp {
 }
 
 // ── Estado del juego ──────────────────────────────────────────────────────────
-let ship, bullets, missiles, asteroids, particles, vapores, powerUps;
+let ship, bullets, missiles, laserBeams, asteroids, particles, vapores, powerUps;
 let score, lives, level;
 let state;      // 'playing' | 'dead' | 'warp' | 'gameover'
 let deadTimer;
@@ -1863,6 +1973,7 @@ function initGame() {
   ship          = new Ship();
   bullets   = [];
   missiles  = [];
+  laserBeams = [];
   asteroids = [];
   particles = [];
   vapores   = [];
@@ -1879,6 +1990,7 @@ function nextLevel() {
   level++;
   bullets   = [];
   missiles  = [];
+  laserBeams = [];
   particles = [];
   vapores   = [];
   powerUps  = [];
@@ -1946,6 +2058,7 @@ function iniciarWarp() {
   ship.retroThrusting = false;   // en el salto solo empuja el reactor principal
   bullets  = [];
   missiles = [];
+  laserBeams = [];
   powerUps = [];
 }
 
@@ -2077,6 +2190,7 @@ function update(dt) {
   if (state === 'gameover') {
     if (pressed('Space')) initGame();
     pressed('KeyM');   // consume el misil: no debe salir al reiniciar
+    pressed('KeyL');   // y el láser
     particles.forEach(p => p.update(dt));
     particles = particles.filter(p => !p.dead);
     return;
@@ -2084,6 +2198,7 @@ function update(dt) {
 
   if (state === 'dead') {
     pressed('KeyM');   // consume el misil: no debe salir al reaparecer
+    pressed('KeyL');   // y el láser
     deadTimer -= dt;
     particles.forEach(p => p.update(dt));
     particles = particles.filter(p => !p.dead);
@@ -2100,6 +2215,7 @@ function update(dt) {
     warpTimer += dt;
     pressed('Space');   // consume la pulsación: no debe disparar al llegar
     pressed('KeyM');    // y el misil: no debe salir durante el salto
+    pressed('KeyL');    // ni el láser
 
     if (warpTimer <= WARP_IGN) {
       // Fase 1 (ignición): el reactor despierta con calma y la nave apenas
@@ -2221,9 +2337,16 @@ function update(dt) {
   // Misil guiado del caza (tecla M)
   if (pressed('KeyM')) ship.tryFireMissile();
 
+  // Láser perforante de Russ (tecla L): destruye todo lo que atraviesa
+  if (pressed('KeyL')) {
+    const trozos = ship.tryFireLaser();
+    if (trozos) asteroids.push(...trozos);
+  }
+
   ship.update(dt);
   bullets.forEach(b => b.update(dt));
   missiles.forEach(m => m.update(dt));
+  laserBeams.forEach(l => l.update(dt));
   asteroids.forEach(a => a.update(dt));
   particles.forEach(p => p.update(dt));
   vapores.forEach(v => v.update(dt));
@@ -2231,6 +2354,7 @@ function update(dt) {
 
   bullets   = bullets.filter(b => !b.dead);
   missiles  = missiles.filter(m => !m.dead);
+  laserBeams = laserBeams.filter(l => !l.dead);
   particles = particles.filter(p => !p.dead);
   vapores   = vapores.filter(v => !v.dead);
   powerUps  = powerUps.filter(p => !p.dead);
@@ -2410,14 +2534,19 @@ function drawHUD() {
     let hint = '';
     if (SKINS[skinIndex].retro)   hint += '  ·  \u2193 MARCHA ATR\u00c1S';
     if (SKINS[skinIndex].misiles) hint += '  ·  M = MISIL GUIADO';
+    if (SKINS[skinIndex].laser)   hint += '  ·  L = L\u00c1SER';
     ctx.fillStyle = `rgba(255,255,255,${alpha})`;
     ctx.font = '14px monospace';
     ctx.textAlign = 'center';
     ctx.fillText(`SKIN: ${SKINS[skinIndex].name.toUpperCase()}${hint}`, W / 2, H - 40);
   }
 
+  // Recarga del láser: barra solo mientras se recupera (nave con `laser`)
+  if (SKINS[skinIndex].laser && ship.laserCd > 0)
+    drawPowerBar('L\u00c1SER', ship.laserCd, LASER_CD, '#a6f', H - 62);
+
   // Indicadores de power-ups activos: texto + línea de color que se vacía.
-  // Cada barra en su fila para no solaparse: escudo, triple y velocidad.
+  // Cada barra en su fila para no solaparse: láser, escudo, triple y velocidad.
   if (ship.shieldTimer > 0 && ship.shieldHits > 0)
     drawPowerBar(`ESCUDO ${ship.shieldHits}/${SHIELD_HITS}`, ship.shieldTimer, SHIELD_TIME, '#46aaff', H - 46);
   if (ship.tripleTimer > 0)
@@ -2594,6 +2723,7 @@ function draw() {
   powerUps.forEach(p => p.draw());
   bullets.forEach(b => b.draw());
   missiles.forEach(m => m.draw());
+  laserBeams.forEach(l => l.draw());
   ship.draw();
   ctx.restore();
 
