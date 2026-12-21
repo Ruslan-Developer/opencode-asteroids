@@ -3,8 +3,12 @@ name: opencode
 on:
   issue_comment:
     types: [created]
-  pull_request_review_comment:
-    types: [created]
+
+permissions:
+  id-token: write
+  contents: write
+  issues: write
+  pull-requests: write
 
 jobs:
   opencode:
@@ -12,21 +16,73 @@ jobs:
       contains(github.event.comment.body, '/oc') ||
       contains(github.event.comment.body, '/opencode')
     runs-on: ubuntu-latest
-    permissions:
-      id-token: write
-      contents: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
         with:
-          fetch-depth: 1
-          persist-credentials: false
+          fetch-depth: 0
 
-      - name: Run OpenCode
-        uses: anomalyco/opencode/github@latest
+      - name: Install opencode
+        run: curl -fsSL https://opencode.ai/install | bash
+
+      - name: Sign in to OpenCode
         env:
-          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          model: opencode/glm-5.3-flash
-          use_github_token: true
+          AUDIENCE: https://opencode.ai/console
+        run: |
+          oidc=$(curl -sSf --oauth2-bearer "$ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$AUDIENCE" | jq -r .value)
+          token=$(curl -sSf https://opencode.ai/console/auth/oauth/token \
+            -d grant_type=urn:ietf:params:oauth:grant-type:token-exchange \
+            -d subject_token_type=urn:ietf:params:oauth:token-type:jwt \
+            -d client_id=sk_4f4e4209-fa69-4623-ba7c-3ffb0d3671c0 \
+            -d subject_token="$oidc" | jq -r .access_token)
+          echo "::add-mask::$token"
+          echo "OPENCODE_API_KEY=$token" >> "$GITHUB_ENV"
+
+      - name: Preparar contexto de la issue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          ISSUE_TITLE: ${{ github.event.issue.title }}
+          ISSUE_BODY: ${{ github.event.issue.body }}
+          COMMENT_BODY: ${{ github.event.comment.body }}
+        run: |
+          {
+            echo "## Issue #$ISSUE_NUMBER: $ISSUE_TITLE"
+            echo ""
+            echo "### Descripción"
+            echo "$ISSUE_BODY"
+            echo ""
+            echo "### Petición"
+            echo "$COMMENT_BODY"
+            echo ""
+            echo "### Instrucciones"
+            echo "Implementa la petición en este repositorio (juego Asteroids en HTML/Canvas: game.js, index.html). Los comentarios del código van en español."
+            echo "Deja los cambios en el directorio de trabajo SIN hacer commit ni push."
+          } > "$RUNNER_TEMP/opencode-prompt.md"
+
+      - name: Ejecutar OpenCode
+        run: |
+          opencode run --model opencode/glm-5.3-flash --auto --archived \
+            --title "issue-${{ github.event.issue.number }}" \
+            "$(cat "$RUNNER_TEMP/opencode-prompt.md")" 2>&1 | tee "$RUNNER_TEMP/opencode-output.md"
+
+      - name: Publicar resultado
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+        run: |
+          if [ -n "$(git status --porcelain)" ]; then
+            BRANCH="opencode/issue-$ISSUE_NUMBER-${{ github.run_number }}"
+            git config user.name "opencode[bot]"
+            git config user.email "opencode-bot@users.noreply.github.com"
+            git checkout -b "$BRANCH"
+            git add -A
+            git commit -m "Issue #$ISSUE_NUMBER: cambios propuestos por OpenCode"
+            git push -u origin "$BRANCH"
+            PR_URL=$(gh pr create --title "Issue #$ISSUE_NUMBER: propuesta de OpenCode" \
+              --body "Resuelve #$ISSUE_NUMBER" --head "$BRANCH" --base main)
+            gh issue comment "$ISSUE_NUMBER" --body "OpenCode abrió un PR con la implementación: $PR_URL"
+          else
+            gh issue comment "$ISSUE_NUMBER" --body "$(cat "$RUNNER_TEMP/opencode-output.md")"
+          fi
