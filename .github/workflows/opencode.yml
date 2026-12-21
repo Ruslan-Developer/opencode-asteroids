@@ -1,9 +1,34 @@
+# ============================================================
+# Workflow "opencode": el agente de OpenCode en GitHub Actions
+#
+# Flujo: un comentario "/oc <petición>" en una issue dispara el
+# agente, que implementa los cambios y abre un PR en tu repo.
+#
+# Por qué NO usamos la action oficial (anomalyco/opencode/github):
+# esa action ejecuta "opencode github run", un subcomando que aún
+# no existe en ningún binario publicado (última estable: 2.6.6).
+# En su lugar: CLI estable ("opencode run") + el login oficial de
+# la consola mediante intercambio de tokens (token-exchange).
+# ============================================================
+
 name: opencode
 
+# ── Disparador ──────────────────────────────────────────────
+# Solo comentarios NUEVOS en issues (editar un comentario no
+# dispara nada). El filtro fino va en el "if:" del job.
 on:
   issue_comment:
     types: [created]
 
+# ── Permisos del token automático (GITHUB_TOKEN) ────────────
+# id-token:          acuña el JWT OIDC que necesita el "Sign in"
+# contents: write    crear rama, commit y push (el snippet de la
+#                    consola trae "read": valdría solo para
+#                    ejecutar el agente, no para publicar cambios)
+# issues: write      comentar en la issue con el resultado
+# pull-requests: write  abrir el PR (además, GitHub exige activar
+#                    en Settings → Actions el toggle "Allow GitHub
+#                    Actions to create and approve pull requests")
 permissions:
   id-token: write
   contents: write
@@ -12,19 +37,33 @@ permissions:
 
 jobs:
   opencode:
+    # Filtro: solo reacciona a comentarios con /oc o /opencode.
+    # Sin esto, CUALQUIER comentario en cualquier issue lanzaría
+    # el agente (y su coste).
     if: |
       contains(github.event.comment.body, '/oc') ||
       contains(github.event.comment.body, '/opencode')
     runs-on: ubuntu-latest
     steps:
+      # El agente necesita el código en el runner. Con
+      # fetch-depth: 0 baja también el historial (más contexto).
       - name: Checkout repository
         uses: actions/checkout@v6
         with:
           fetch-depth: 0
 
+      # ── Instalar el CLI estable ─────────────────────────────
+      # El runner no trae opencode preinstalado. Esto instala la
+      # última estable, que sí tiene "opencode run".
       - name: Install opencode
         run: curl -fsSL https://opencode.ai/install | bash
 
+      # ── Autenticación (snippet oficial de la consola) ───────
+      # Intercambia el token OIDC de ESTE run de Actions por un
+      # token de OpenCode de vida corta. No hay ningún secreto
+      # guardado en el repo: el client_id (sk_...) solo funciona
+      # con un OIDC emitido por Actions de este repo y rama main.
+      # El token queda en OPENCODE_API_KEY para los pasos siguientes.
       - name: Sign in to OpenCode
         env:
           AUDIENCE: https://opencode.ai/console
@@ -39,6 +78,14 @@ jobs:
           echo "::add-mask::$token"
           echo "OPENCODE_API_KEY=$token" >> "$GITHUB_ENV"
 
+      # ── Construir el prompt del agente ──────────────────────
+      # Vuelca a un archivo lo que pide la issue. Dos detalles
+      # importantes:
+      #  1) Los datos del comentario llegan por ENV VARS, nunca
+      #     interpolados dentro del script: un comentario con
+      #     código bash no puede inyectar comandos en el runner.
+      #  2) Se guarda en $RUNNER_TEMP (fuera del repo) para que
+      #     git status no lo vea y no acabe dentro del PR.
       - name: Preparar contexto de la issue
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -61,12 +108,25 @@ jobs:
             echo "Deja los cambios en el directorio de trabajo SIN hacer commit ni push."
           } > "$RUNNER_TEMP/opencode-prompt.md"
 
+      # ── Ejecutar el agente ──────────────────────────────────
+      # --model     proveedor/modelo (minúsculas)
+      # --auto      aprueba permisos automáticamente: en CI no hay
+      #             quien pulse "sí"; sin esto el agente se bloquea
+      # --archived  la sesión de CI no aparece en tu lista del TUI
+      # --title     nombre reconocible de la sesión
+      # tee guarda la respuesta del agente para el paso final.
       - name: Ejecutar OpenCode
         run: |
           opencode run --model opencode/glm-5.3-flash --auto --archived \
             --title "issue-${{ github.event.issue.number }}" \
             "$(cat "$RUNNER_TEMP/opencode-prompt.md")" 2>&1 | tee "$RUNNER_TEMP/opencode-output.md"
 
+      # ── Publicar el resultado ───────────────────────────────
+      # Si el agente cambió archivos → rama + commit + push + PR
+      # (el "Resuelve #1" cierra la issue al hacer merge) y se
+      # comenta el enlace en la issue.
+      # Si no cambió nada (por ejemplo, era una pregunta) → la
+      # respuesta del agente se publica como comentario en la issue.
       - name: Publicar resultado
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
