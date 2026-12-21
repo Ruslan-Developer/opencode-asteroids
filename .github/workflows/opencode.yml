@@ -61,8 +61,11 @@ jobs:
       # ── Autenticación (snippet oficial de la consola) ───────
       # Intercambia el token OIDC de ESTE run de Actions por un
       # token de OpenCode de vida corta. No hay ningún secreto
-      # guardado en el repo: el client_id (sk_...) solo funciona
-      # con un OIDC emitido por Actions de este repo y rama main.
+      # guardado en el repo: el client_id solo funciona con un
+      # OIDC emitido por Actions de este repo y rama main.
+      # El identificador vive en la VARIABLE del repo
+      # OPENCODE_CLIENT_ID (Settings → Secrets and variables →
+      # Variables), así el secret scanning no dispara alertas.
       # El token queda en OPENCODE_API_KEY para los pasos siguientes.
       - name: Sign in to OpenCode
         env:
@@ -73,7 +76,7 @@ jobs:
           token=$(curl -sSf https://opencode.ai/console/auth/oauth/token \
             -d grant_type=urn:ietf:params:oauth:grant-type:token-exchange \
             -d subject_token_type=urn:ietf:params:oauth:token-type:jwt \
-            -d client_id=sk_4f4e4209-fa69-4623-ba7c-3ffb0d3671c0 \
+            -d client_id=${{ vars.OPENCODE_CLIENT_ID }} \
             -d subject_token="$oidc" | jq -r .access_token)
           echo "::add-mask::$token"
           echo "OPENCODE_API_KEY=$token" >> "$GITHUB_ENV"
