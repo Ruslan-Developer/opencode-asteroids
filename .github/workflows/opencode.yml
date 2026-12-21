@@ -136,9 +136,14 @@ jobs:
           ISSUE_NUMBER: ${{ github.event.issue.number }}
         run: |
           if [ -n "$(git status --porcelain)" ]; then
-            BRANCH="opencode/issue-$ISSUE_NUMBER-${{ github.run_number }}"
-            git config user.name "opencode[bot]"
-            git config user.email "opencode-bot@users.noreply.github.com"
+            # Nombre único por issue + run + intento: así los re-runs
+            # nunca colisionan con una rama ya subida (non-fast-forward).
+            BRANCH="opencode/issue-$ISSUE_NUMBER-${{ github.run_number }}-${{ github.run_attempt }}"
+            # Identidad canónica de GitHub Actions para los commits:
+            # se muestran como github-actions[bot] con su icono oficial
+            # (evita que el email casar con una cuenta ajena por casualidad).
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git checkout -b "$BRANCH"
             git add -A
             git commit -m "Issue #$ISSUE_NUMBER: cambios propuestos por OpenCode"
