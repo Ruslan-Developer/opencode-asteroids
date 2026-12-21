@@ -25,6 +25,6 @@ jobs:
       - name: Run OpenCode
         uses: anomalyco/opencode/github@latest
         env:
-          OPENCODE_API_KEY: ${{ oc_sk_740e9c1a9bd7__BtOF7DfehqLlGo4372mkWPIezP6lA8E }}
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
         with:
           model: opencode/GLM-5.3-Flash
